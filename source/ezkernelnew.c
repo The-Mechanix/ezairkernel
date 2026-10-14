@@ -38,6 +38,8 @@ FM_FILE_FS pFilename_temp;
 u32 FAT_table_buffer[FAT_table_size/4]EWRAM_BSS;
 u8 pReadCache [MAX_pReadCache_size]EWRAM_BSS;
 
+u8 NOR_FAT_buffer[NOR_FAT_SIZE]EWRAM_BSS;
+
 char p_recently_play[10][512]EWRAM_BSS;
 TCHAR currentpath[MAX_path_len];//
 TCHAR currentpath_temp[MAX_path_len];
@@ -823,6 +825,60 @@ u32  get_count(void)
 }
 //---------------------------------------------------------------------------------
 //---------------------------------------------------------------------------------
+void Draw_use(u32 X,u32 Y,u32 mode)
+{
+	
+	Clear(X+0, Y+0, 3, 8, gl_color_text, 1);
+	Clear(X+1, Y+1, 2, 6, RGB(3,31,3), 1);
+	//if(mode)
+		//Clear(X+2, Y+2, 4, 4, gl_color_selected, 1);
+}
+//---------------------------------------------------------------------------------
+void Show_NOR_fat_use(void)
+{	
+	u32 xx,line;
+	
+	u32 x;
+	u32 use=0;
+	char msg[100];
+	//DrawPic((u16*)gImage_RECENTLY, 0, 0, 240, 160, 0, 0, 1);
+	Clear(0, 0, 240, 160, RGB(4,8,12), 1);
+	
+	DrawHZText12(gl_NOR_FAT_use,0,25,6, gl_color_text,1);//TITLE(240-strlen(gl_NOR_FAT_use)*6)/2
+
+	Clear(24, 25, 240-48, 160-32,   gl_color_MENU_btn, 1);	
+	
+	for(xx=0;xx<64;xx++){
+		//Draw_use(4+xx*8,25, 0x1);
+		Clear(24+xx*3+0, 25+0, 3, 8, gl_color_text, 1);
+		Clear(24+xx*3+1, 25+1, 2, 6, RGB(0,0,0), 1);
+	}
+			
+	for(line=1;line<16;line++){
+		
+		for(x=0;x<64;x++){
+			if(NOR_FAT_buffer[(line-1)*64+x] == 0xff){
+				Draw_use(24+x*3,25+line*8, 0x1);
+				use++;			
+			}
+
+		}
+	}	
+	sprintf(msg,"[%dMB/120MB]",use/8);		
+	DrawHZText12(msg,0,140,6, gl_color_text,1);
+			
+	while(1)
+	{
+		VBlankIntrWait();
+		VBlankIntrWait();	
+		scanKeys();
+		u16 keysup = keysUp();
+		if(keysup & KEY_B){				
+			break;
+		}
+	}
+}
+//---------------------------------------------------------------------------------
 void init_FAT_table(void)
 {
 	//memset(FAT_table_buffer,0,0x200);
@@ -1096,7 +1152,7 @@ u8 Get_saveMODE(u8 Save_num,u32 gamefilesize)
 void CheckLanguage(void)
 {
 	//read setting
-	gl_select_lang =  Read_SET_info(assress_language);
+	gl_select_lang =  Read_SET_info(address_language);
 	if( (gl_select_lang != 0xE1E1) && (gl_select_lang != 0xE2E2))
 	{
 		gl_select_lang = 0xE1E1;
@@ -1114,9 +1170,9 @@ void CheckLanguage(void)
 //---------------------------------------------------------------------------------
 void CheckSwitch(void)
 {
-	gl_reset_on = Read_SET_info(assress_v_reset);
+	gl_reset_on = Read_SET_info(address_v_reset);
 
-	gl_cheat_on = Read_SET_info(assress_v_cheat);
+	gl_cheat_on = Read_SET_info(address_v_cheat);
 	if( (gl_reset_on != 0x0) && (gl_reset_on != 0x1))
 	{
 		gl_reset_on = 0x0;
@@ -1127,20 +1183,20 @@ void CheckSwitch(void)
 		gl_cheat_on = 0x0;
 	}		
 	
-	gl_show_Thumbnail = Read_SET_info(assress_show_Thumbnail);
+	gl_show_Thumbnail = Read_SET_info(address_show_Thumbnail);
 	if( (gl_show_Thumbnail != 0x0) && (gl_show_Thumbnail != 0x1))
 	{
 		gl_show_Thumbnail = 0x0;
 	}
 	
 	
-	gl_auto_save_sel = Read_SET_info(assress_auto_save_sel);
+	gl_auto_save_sel = Read_SET_info(address_auto_save_sel);
 	if( (gl_auto_save_sel != 0x0) && (gl_auto_save_sel != 0x1))
 	{
 		gl_auto_save_sel = 0x0;
 	}	
 	
-	gl_ModeB_init = Read_SET_info(assress_ModeB_INIT);
+	gl_ModeB_init = Read_SET_info(address_ModeB_INIT);
 	if( (gl_ModeB_init != 0x0) && (gl_ModeB_init != 0x1) )
 	{
 		gl_ModeB_init = 0x1;
@@ -1175,120 +1231,6 @@ void ShowTime(u32 page_num ,u32 page_mode)
 }
 
 //---------------------------------------------------------------------------------
-u32 IWRAM_CODE Dump_NOR_file(TCHAR *filename,u32 address,u32 dumpsize)
-{
-	FIL file;
-	unsigned int written;
-	u32 blocknum;
-
-	DEBUG_printf("Dump_NOR_file address  %x",address);
-	
-	if(dumpsize==0) return 0xff;
-	u32 ret=f_open(&file, filename, FA_WRITE | FA_CREATE_ALWAYS);	
-	
-	f_lseek(&gfile, 00);	
-	
-	u16 page=gl_currentpage;
-	while(address>=0x800000)
-	{
-		address-=0x800000;
-		page+=0x1000;
-	}
-	SetRompage_MODE(page,SYSTEM_MODE_OS);
-	
-
-	switch(ret)
-	{
-		case FR_OK:
-		{
-			int i;
-			
-			for(blocknum=0x0000;blocknum</*dumpsize*/0x800000;blocknum+=0x20000)
-			{		
-				{
-					for(int readcount = 0;readcount<0x20000;readcount+=2)
-					{
-						u16 read_vel  = *(u16*)(FlashBase_S98+address+blocknum + readcount);
-						
-								
-						*(u16*)(pReadCache+readcount) = read_vel;
-						
-						//tempbuff[readcount]	=read_vel;
-					}
-					//	    
-					SetRompage_MODE(gl_currentpage,SYSTEM_MODE_OS);
-	    		f_write(&file, pReadCache, 0x20000, &written);	
-	    		SetRompage_MODE(page,SYSTEM_MODE_OS);				
-				}
-
-				//DEBUG_printf("blocknum 2 %x",blocknum);
-						
-				//Address=blocknum;
-				//DEBUG_printf("NORaddress 2 %x",NORaddress+blocknum);
-
-				
-			}
-			page+=0x1000;
-			SetRompage_MODE(page,SYSTEM_MODE_OS);
-			for(blocknum=0x0000;blocknum</*dumpsize*/0x800000;blocknum+=0x20000)
-			{		
-				{
-					for(int readcount = 0;readcount<0x20000;readcount+=2)
-					{
-						u16 read_vel  = *(u16*)(FlashBase_S98+address+blocknum + readcount);					
-						*(u16*)(pReadCache+readcount) = read_vel;
-					}    
-					SetRompage_MODE(gl_currentpage,SYSTEM_MODE_OS);
-	    		f_write(&file, pReadCache, 0x20000, &written);	
-	    		SetRompage_MODE(page,SYSTEM_MODE_OS);				
-				}			
-			}
-			page+=0x1000;
-			SetRompage_MODE(page,SYSTEM_MODE_OS);
-			for(blocknum=0x0000;blocknum</*dumpsize*/0x800000;blocknum+=0x20000)
-			{		
-				{
-					for(int readcount = 0;readcount<0x20000;readcount+=2)
-					{
-						u16 read_vel  = *(u16*)(FlashBase_S98+address+blocknum + readcount);					
-						*(u16*)(pReadCache+readcount) = read_vel;
-					}    
-					SetRompage_MODE(gl_currentpage,SYSTEM_MODE_OS);
-	    		f_write(&file, pReadCache, 0x20000, &written);	
-	    		SetRompage_MODE(page,SYSTEM_MODE_OS);				
-				}			
-			}	
-			page+=0x1000;
-			SetRompage_MODE(page,SYSTEM_MODE_OS);
-			for(blocknum=0x0000;blocknum</*dumpsize*/0x800000;blocknum+=0x20000)
-			{		
-				{
-					for(int readcount = 0;readcount<0x20000;readcount+=2)
-					{
-						u16 read_vel  = *(u16*)(FlashBase_S98+address+blocknum + readcount);					
-						*(u16*)(pReadCache+readcount) = read_vel;
-					}    
-					SetRompage_MODE(gl_currentpage,SYSTEM_MODE_OS);
-	    		f_write(&file, pReadCache, 0x20000, &written);	
-	    		SetRompage_MODE(page,SYSTEM_MODE_OS);				
-				}			
-			}
-			
-			
-			
-			
-			
-			
-			SetRompage_MODE(gl_currentpage,SYSTEM_MODE_OS);
-	    f_close(&file);
-
-	     return 1;
-    }
-    break;
-    default:
-			return false;
-  }
-}
 //---------------------------------------------------------------
 u32 IWRAM_CODE LoadEMU2NOR(TCHAR *filename, u32 NORaddress,u32 is_EMU)
 {
@@ -1312,6 +1254,26 @@ u32 IWRAM_CODE LoadEMU2NOR(TCHAR *filename, u32 NORaddress,u32 is_EMU)
 	Clear(60,160-15,120,15,gl_color_cheat_black,1);
 	DrawHZText12(gl_writing,0,78,160-15,gl_color_text,1);
 	
+	res = f_open(&gfile, filename, FA_READ);
+	if(res == FR_OK)
+	{
+		filesize = f_size(&gfile);	
+		
+		if(is_EMU<3) 		
+			fileneedsize = jagoombacolor_gba_size;//((((jagoombacolor_gba_size+filesize+0x7FFFF)/0x80000)*0x80000));
+		else 	
+			fileneedsize = pocketnes_gba_size;//((((pocketnes_gba_size+filesize+0x7FFFF)/0x80000)*0x80000));
+	}	
+	else 
+		return 1;
+		
+	fileneedsize = ((((fileneedsize+filesize+0x3FFFF)/0x40000)*0x40000));
+
+
+	Check_NOR_flash();		
+	u32 Write2Addr = Find_NOR_space(fileneedsize);
+	if(Write2Addr==0)return 2;
+			
 	switch(is_EMU)
 	{
 		case 1://gbc
@@ -1329,17 +1291,6 @@ u32 IWRAM_CODE LoadEMU2NOR(TCHAR *filename, u32 NORaddress,u32 is_EMU)
 			dmaCopy((void*)pocketnes_gba,pReadCache, pocketnes_gba_size);
 			rom_start_address = pocketnes_gba_size+0x30;
 			memcpy(tmpNorFS.gamename,"PocketNES",0x9);
-			break;
-		default:
-			break;	
-	}
-
-	res = f_open(&gfile, filename, FA_READ);
-	if(res == FR_OK)
-	{
-		filesize = f_size(&gfile);	
-		
-		if(is_EMU==3){//nes pocketnes_2013_07_01
 			*(vu32*)Tempbuff = 0x45564153;
 			*((vu32*)Tempbuff+1) = 0x0;
 			dmaCopy((void*)Tempbuff,pReadCache + rom_start_address -0x30, 0x8);				
@@ -1347,20 +1298,14 @@ u32 IWRAM_CODE LoadEMU2NOR(TCHAR *filename, u32 NORaddress,u32 is_EMU)
 			dmaCopy((void*)Tempbuff,pReadCache + rom_start_address -0x10, 0x4);
 			
 			*(vu32*)Tempbuff = 0x709346c0;//usr rtc
-			dmaCopy((void*)Tempbuff,pReadCache + 0x1EA0, 0x4);	
-			
-			fileneedsize = pocketnes_gba_size;//((((pocketnes_gba_size+filesize+0x7FFFF)/0x80000)*0x80000));	 
-		}
-		else{
-			//use rtc, have been modify		
-			
-			fileneedsize = jagoombacolor_gba_size;//((((jagoombacolor_gba_size+filesize+0x7FFFF)/0x80000)*0x80000));	
-		}
+			dmaCopy((void*)Tempbuff,pReadCache + 0x1EA0, 0x4);						
+			break;
+		default:
+			break;	
+	}
 
-		fileneedsize = ((((fileneedsize+filesize+0x3FFFF)/0x40000)*0x40000));
-
-		
-		tmpNorFS.rompage = NORaddress >> 17;
+	{		 		 
+		tmpNorFS.rompage = Write2Addr >> 17;
 		tmpNorFS.filesize = fileneedsize;
 		tmpNorFS.have_patch = 0;
 		tmpNorFS.is_64MBrom = 0;
@@ -1373,9 +1318,9 @@ u32 IWRAM_CODE LoadEMU2NOR(TCHAR *filename, u32 NORaddress,u32 is_EMU)
 		f_lseek(&gfile, 0x0000);		
 		readsize = 0x20000 - rom_start_address;
 		f_read(&gfile, pReadCache+rom_start_address, readsize, &ret);//pReadCache max 0x20000 Byte
-		
-		Block_Erase(NORaddress);//≤‚ ‘0
-		WriteFlash_with64word(NORaddress,pReadCache,0x20000);
+
+		Block_Erase(Write2Addr);//≤‚ ‘0
+		WriteFlash_with64word(Write2Addr,pReadCache,0x20000);
 
 		blocknum = 0x20000;
 		for(u32 readaddress=readsize;readaddress<filesize;readaddress+=0x20000)
@@ -1386,8 +1331,8 @@ u32 IWRAM_CODE LoadEMU2NOR(TCHAR *filename, u32 NORaddress,u32 is_EMU)
 
 			f_read(&gfile, pReadCache, 0x20000, &ret);//pReadCache max 0x20000 Byte
 						
-			Block_Erase(NORaddress+blocknum);
-			WriteFlash_with64word(NORaddress+blocknum,pReadCache,0x20000);
+			Block_Erase(Write2Addr+blocknum);
+			WriteFlash_with64word(Write2Addr+blocknum,pReadCache,0x20000);
 			blocknum += 0x20000;
 		}
 		f_close(&gfile);
@@ -1395,23 +1340,19 @@ u32 IWRAM_CODE LoadEMU2NOR(TCHAR *filename, u32 NORaddress,u32 is_EMU)
 		
 		return 0;
 	}
-	else
-	{
-		return 1;
-	}	
 	
-	return 0;
+	//return 0;
 }
 //---------------------------------------------------------------------------------
 extern u16 SET_info_buffer [0x200]EWRAM_BSS;
 void save_set_info_SELECT(void)
 {
 	u32 address;
-	for(address=0;address < assress_max;address++)
+	for(address=0;address < address_max;address++)
 	{
 		SET_info_buffer[address] = Read_SET_info(address);
 	}
-	SET_info_buffer[assress_show_Thumbnail] = gl_show_Thumbnail;	
+	SET_info_buffer[address_show_Thumbnail] = gl_show_Thumbnail;	
 	
 	//save to nor 
 	Save_SET_info(SET_info_buffer,0x200);
@@ -1749,12 +1690,12 @@ void Check_save_flag(void)
 void Set_saveMODE(BYTE saveMODE)
 {
 	u32 address;
-	for(address=0;address < assress_max;address++)
+	for(address=0;address < address_max;address++)
 	{
 		SET_info_buffer[address] = Read_SET_info(address);
 	}
 	
-	SET_info_buffer[assress_saveMODE] = saveMODE;
+	SET_info_buffer[address_saveMODE] = saveMODE;
 
 
 	
@@ -1780,7 +1721,7 @@ int main(void) {
 	u32 show_offset;
 	u32 updata;
 	u32 continue_MENU;
-	PAGE_NUM page_num=NOR_list;
+	PAGE_NUM page_num=SD_list;
 	u32 page_mode;
 	u32 shift;
 	u32 short_filename=0;
@@ -1793,10 +1734,9 @@ int main(void) {
 	gl_currentpage = 0x0000 ;//OS mode flash0
 
 	SetMode (MODE_3 | BG2_ENABLE );
-	
+		
 	SD_Disable();	
 	Set_RTC_status(1);
-
 
 	//check FW
 	Check_FW_update();	
@@ -1831,14 +1771,6 @@ int main(void) {
 	
 	res = f_getcwd(currentpath, sizeof currentpath / sizeof *currentpath);
 
-	Read_NORgame_info();	    	
-	gl_norOffset = First_game_address;
-	game_total_NOR = GetFileListFromNor();//initialize to prevent direct writes to NOR without page turning
-	if(game_total_NOR==0)
-	{
-		memset(pNorFS,00,sizeof(FM_NOR_FS)*MAX_NOR);
-		Save_NORgame_info((u16*)pNorFS,sizeof(FM_NOR_FS)*MAX_NOR);
-	}
 	
 refind_file:
 	
@@ -1882,11 +1814,15 @@ refind_file:
 		Sort_folder(folder_total);//folder
 		Sort_file(game_total_SD);//file 
   }
-  else
+  else if(page_num== NOR_list)
   {
-  	Read_NORgame_info();
- 		gl_norOffset = First_game_address;
-		game_total_NOR = GetFileListFromNor();
+  	
+ 	 	DrawPic((u16*)gImage_NOR, 0, 0, 240, 160, 0, 0, 1);
+  	DrawHZText12(gl_Loading,0,(240-strlen(gl_Loading)*6)/2,74, gl_color_text,1);
+		DrawHZText12(gl_NOR_FAT_use2,0,(240-strlen(gl_NOR_FAT_use2)*6)/2,92, gl_color_text,1);
+		Check_NOR_flash();
+
+		//wait_btn();	
   }
   
   if(folder_select){
@@ -2175,9 +2111,12 @@ re_showfile:
 			}
 			else if(keysdown & KEY_SELECT)
 			{
-				gl_show_Thumbnail = !gl_show_Thumbnail;
-				save_set_info_SELECT();
-				updata=1;
+				if(page_num==SD_list){		
+					gl_show_Thumbnail = !gl_show_Thumbnail;
+					save_set_info_SELECT();
+					updata=1;
+				}
+
 			}	
 			else if(keysdown & KEY_A)
 			{
@@ -2242,7 +2181,12 @@ re_showfile:
 						}				
 					}
 
-				}		
+				}
+				else if(page_num==NOR_list){
+					Read_NOR_FAT_info();
+					Show_NOR_fat_use();
+					goto re_showfile;
+				}	
 			}
 				
 			ShowTime(page_num,page_mode);
@@ -2403,7 +2347,7 @@ u8 NOR_list_MENU(u32 show_offset,	u32 file_select)
 		scanKeys();
 		keysdown  = keysDown();
 		keysup  = keysUp();
-		keys_released = keysUp();
+		//keys_released = keysUp();
 
 		if (keysdown & KEY_DOWN) {
 			if (MENU_line < MENU_max) {
@@ -2434,10 +2378,10 @@ u8 NOR_list_MENU(u32 show_offset,	u32 file_select)
 		{
 			key_L = 1;	
 		}
-		else if(keys_released & KEY_L)
+		/*else if(keys_released & KEY_L)
 		{
 			key_L = 0;
-		}
+		}*/
 		else if(keysdown & KEY_A)
 		{
     	if(MENU_line==0){//boot to NOR.page
@@ -2445,18 +2389,59 @@ u8 NOR_list_MENU(u32 show_offset,	u32 file_select)
 			}
 			else if(MENU_line==1){
 				//delete lastest geme
-				if(show_offset+file_select+1 == game_total_NOR){
+				/*if(show_offset+file_select+1 == game_total_NOR){
 					Block_Erase(gl_norOffset-pNorFS[show_offset+file_select].filesize);
 				}
 				else{
 					DrawHZText12(gl_lastest_game,0,66,118-15,gl_color_delete_geme,1);	
 					wait_btn();
+				}*/
+				u32 thisgame_page = pNorFS[show_offset+file_select].rompage;
+				//DEBUG_printf("show_offset+file_select = %d, Block_Erase  addr =%x   " ,show_offset+file_select,thisgame_page << 17);
+				
+				Block_Erase(thisgame_page << 17);
+				
+				u32 startpage = thisgame_page - (First_game_address>>17);
+				u32 pagesize = pNorFS[show_offset+file_select].filesize>>17  ;
+				
+				//DEBUG_printf("delete page =%x,  pagesize %x",thisgame_page, pagesize );
+				//DEBUG_printf("startpage   =%x   " ,startpage);
+				for(u32 page=0;page < pagesize ;page++)
+				{
+					//DEBUG_printf("delete page =%x" ,page);
+					NOR_FAT_buffer[startpage+page] = 0x00;
+				}	
+
+				//DEBUG_printf("%x %x %x %x" ,NOR_FAT_buffer[0x1e],NOR_FAT_buffer[0x1F],NOR_FAT_buffer[0x20],NOR_FAT_buffer[0x21]);
+						
+				//wait_btn();
+
+				memset(&pNorFS[show_offset+file_select],0x00, sizeof(FM_NOR_FS));
+				for(u32 count=show_offset+file_select ;count < game_total_NOR;count++)
+				{
+					dmaCopy(&pNorFS[count+1],&pNorFS[count], sizeof(FM_NOR_FS));
+					
+					//DEBUG_printf("dmaCopy %x to %x " ,count+1,count);
+					
 				}
+				//wait_btn();
+				
+				
+				Save_NORgame_info((u16*)pNorFS,sizeof(FM_NOR_FS)*0x40);
+				
+				Save_NOR_FAT_info();
+				
 				return 1;	
 			}
 			else if(MENU_line==2){ //
 				//format all
 				FormatNor();
+				memset(pNorFS,00,sizeof(FM_NOR_FS)*MAX_NOR);
+				Save_NORgame_info((u16*)pNorFS,sizeof(FM_NOR_FS)*MAX_NOR);
+			
+				memset(NOR_FAT_buffer,0x0,NOR_FAT_SIZE);
+				Save_NOR_FAT_info();
+				
 				return 1;				
 			}
 			else if(MENU_line==3){ //load save data to FARM
@@ -2483,6 +2468,13 @@ u8 NOR_list_MENU(u32 show_offset,	u32 file_select)
 	}	//3
 	
 	return 0;
+}
+//---------------------------------------------------------------
+void Show_NOR_FULL(void)
+{
+	Clear(0,160-15,200,15,gl_color_cheat_black,1);
+	DrawHZText12(gl_NOR_full,0,0,160-15, gl_color_NORFULL,1);//"NOR FULL!"
+	wait_btn();
 }
 //---------------------------------------------------------------
 u8 SD_list_MENU(u32 show_offset,	u32 file_select,u32 play_re )
@@ -2671,6 +2663,10 @@ re_show_menu:
 	  FAT_table_buffer[0x1F4/4] = SET_PARAMETER_MODE;
 		Send_FATbuffer(FAT_table_buffer,1);	
 		res=LoadEMU2NOR(pfilename,gl_norOffset,is_EMU);
+		if(res==2)
+		{
+			Show_NOR_FULL();
+		}	
 		//SetRompageWithHardReset(0x200,key_L);
 		return 2; //return NOR list
 	}		
@@ -2705,15 +2701,13 @@ re_show_menu:
 				}
 				else if(res==2)
 				{
-					Clear(0,160-15,200,15,gl_color_cheat_black,1);
-					DrawHZText12(gl_NOR_full,0,0,160-15, gl_color_NORFULL,1);//"NOR FULL!"
-					wait_btn();	
+					Show_NOR_FULL();
 					return 1;
 				}
 	    	break;
 	    case 1://WRITE TO NOR ADDON
-	    	gl_reset_on = Read_SET_info(assress_v_reset);
-				gl_cheat_on = Read_SET_info(assress_v_cheat);
+	    	gl_reset_on = Read_SET_info(address_v_reset);
+				gl_cheat_on = Read_SET_info(address_v_cheat);
 														
 				f_chdir(currentpath);//return to game folder	
 				u32 needpatch = 0;
@@ -2740,9 +2734,7 @@ re_show_menu:
 				}	
 				else if(res==2)
 				{
-			    Clear(0,160-15,200,15,gl_color_cheat_black,1);
-					DrawHZText12(gl_NOR_full,0,0,160-15, gl_color_NORFULL,1);//"NOR FULL!"
-					wait_btn();	
+					Show_NOR_FULL();
 					return 0;
 				}		
 	    	break;

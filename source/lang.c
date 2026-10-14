@@ -77,6 +77,9 @@ char* gl_save_saved;
 char* gl_file_exist;
 char* gl_file_noexist;
 
+char* gl_NOR_FAT_use;
+char* gl_NOR_FAT_use2;
+
 char* gl_free;
 //--
 char**  gl_rom_menu;
@@ -159,6 +162,9 @@ const char zh_save_loaded[]="存档已加载到RAM";
 const char zh_save_saved[]="存档已保存到SD";
 const char zh_file_exist[]="文件存在,覆盖吗?";
 const char zh_file_noexist[]="找不到存档文件";
+
+const char zh_NOR_FAT_use[]="NOR空间使用";
+const char zh_NOR_FAT_use2[]="按[START]查看空间使用";
 
 const char zh_free[]="空闲:";
 
@@ -253,6 +259,9 @@ const char en_save_saved[]="Sav have been saved";
 const char en_file_exist[]="File exist，cover it?";
 const char en_file_noexist[]="Cnt not find sav file";
 
+const char en_NOR_FAT_use[]="NOR space use";
+const char en_NOR_FAT_use2[]="PRESS[START] to check space use";
+
 const char en_free[]="FREE:";
 
 const char *en_rom_menu[] = {
@@ -346,6 +355,9 @@ void LoadChinese(void)
 	gl_save_saved = (char*)zh_save_saved;
 	gl_file_exist = (char*)zh_file_exist;
 	gl_file_noexist = (char*)zh_file_noexist;
+
+	gl_NOR_FAT_use = (char*)zh_NOR_FAT_use;
+	gl_NOR_FAT_use2 = (char*)zh_NOR_FAT_use2;
 	
 	gl_free = (char*)zh_free;	
 	//
@@ -425,6 +437,9 @@ void LoadEnglish(void)
 	gl_save_saved = (char*)en_save_saved;
 	gl_file_exist = (char*)en_file_exist;
 	gl_file_noexist = (char*)en_file_noexist;
+
+	gl_NOR_FAT_use = (char*)en_NOR_FAT_use;
+	gl_NOR_FAT_use2 = (char*)en_NOR_FAT_use2;
 	
 	gl_free = (char*)en_free;	
 	//

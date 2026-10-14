@@ -82,6 +82,9 @@ extern char* gl_save_saved;
 extern char* gl_file_exist;
 extern char* gl_file_noexist;
 
+extern char* gl_NOR_FAT_use;
+extern char* gl_NOR_FAT_use2;
+
 extern char* gl_free;
 
 extern char**  	gl_rom_menu;

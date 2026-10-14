@@ -35,6 +35,7 @@ u32 iCount2;
 extern ST_entry pCHEAT[256];
 
 #define sizeofa(array) (sizeof(array)/sizeof(array[0]))
+extern u32 FAT_table_buffer[FAT_table_size/4]EWRAM_BSS;
 
 u32 spend_address;
 //------------------------------------------------------------------

@@ -12,7 +12,7 @@
 #include "ezkernel.h"
 #include "draw.h"
 #include "Ezcard_OP.h"
-#include "deair_FW3.h"
+//#include "deair_FW3.h"
 
 extern u32 FAT_table_buffer[FAT_table_size/4]EWRAM_BSS;
 
@@ -21,6 +21,7 @@ extern FIL gfile;
 extern void HardReset(void);
 extern void SoftReset_now(void);
 
+extern u8 NOR_FAT_buffer[NOR_FAT_SIZE]EWRAM_BSS;
 // --------------------------------------------------------------------
 void IWRAM_CODE SetSDControl(u16  control)
 {
@@ -357,6 +358,31 @@ u16 IWRAM_CODE Read_sav_info(u32 offset)
 	return *((vu16 *)(FlashBase_S98+SAVE_info_offset+offset*2));
 }
 // --------------------------------------------------------------------
+void IWRAM_CODE Read_NOR_FAT_info(void)
+{
+	register u32 loopwrite ;
+	for(loopwrite=0;loopwrite<NOR_FAT_SIZE/2;loopwrite++)
+	{
+		((u16*)NOR_FAT_buffer)[loopwrite] = *((vu16 *)(FlashBase_S98+NOR_FAT_offset+loopwrite*2));
+	}
+}
+// --------------------------------------------------------------------
+void IWRAM_CODE Set_NOR_FAT_info(u32 offset,u8 v)
+{
+	NOR_FAT_buffer[offset] = v;
+}
+// --------------------------------------------------------------------
+u8 IWRAM_CODE Get_NOR_FAT_info(u32 offset)
+{
+	return NOR_FAT_buffer[offset];
+}
+// --------------------------------------------------------------------
+void IWRAM_CODE Save_NOR_FAT_info(void)
+{
+	Save_info_2_NOR(NOR_FAT_offset, NOR_FAT_buffer,NOR_FAT_SIZE);
+}
+
+// --------------------------------------------------------------------
 void IWRAM_CODE SetSPIControl(u16  control)
 {
 	*(u16 *)0x9fe0000 = 0xd200;
@@ -380,11 +406,11 @@ void IWRAM_CODE SPI_Disable(void)
 u16 IWRAM_CODE Read_FPGA_ver(void)
 {
 	u16 Read_SPI;
-	SetRompage_MODE(0x0000,SYSTEM_MODE_OS);//select flash0
+	//SetRompage_MODE(0x0000,SYSTEM_MODE_OS);//select flash0
 	SPI_Enable();	
 	Read_SPI =  *(vu16 *)0x9E00000; 
 	SPI_Disable();
-	SetRompage_MODE(0x0040,SYSTEM_MODE_GAME);//select flash0
+	//SetRompage_MODE(0x0040,SYSTEM_MODE_GAME);//select flash0
 	return Read_SPI;
 }
 // --------------------------------------------------------------------
@@ -420,7 +446,7 @@ void IWRAM_CODE Set_RTC_status(u16  status)
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
-void IWRAM_CODE FW_update(u16 DEcard_FW_readver,u16 FW_built_in_ver,void* FWbinaddress,u32 FWsize,u32 build_crc32,u32 FW_wirte_address)
+void IWRAM_CODE FW_update(u16 DEcard_FW_readver,u16 FW_built_in_ver,void* FWbinaddress,u32 FWsize,u32 build_crc32,u32 FW_write_address)
 {
 	vu16 busy;
 	vu32 offset;
@@ -437,6 +463,7 @@ void IWRAM_CODE FW_update(u16 DEcard_FW_readver,u16 FW_built_in_ver,void* FWbina
 	
 	u32 get_crc32 = crc32( FWbinaddress, FWsize);
 	//DEBUG_printf("get_crc32 %x ",get_crc32);
+	//wait_btn();
 	
 	if(get_crc32 != build_crc32)
 	{
@@ -490,7 +517,7 @@ void IWRAM_CODE FW_update(u16 DEcard_FW_readver,u16 FW_built_in_ver,void* FWbina
 				Clear(54, offset_Y+6*line_x,120,15,RGB(0,18,24),1);	
 				DrawHZText12(msg,0,54,offset_Y+6*line_x, 0x7FFF,1);	
 				
-				FAT_table_buffer[0] = (FW_wirte_address + offset);//omega DE 0x80000
+				FAT_table_buffer[0] = (FW_write_address + offset);//omega DE 0x80000
 				
 				dmaCopy(FWbinaddress+offset,&FAT_table_buffer[1],256);  
 				Send_FATbuffer(FAT_table_buffer,2); 
@@ -519,18 +546,21 @@ void IWRAM_CODE FW_update(u16 DEcard_FW_readver,u16 FW_built_in_ver,void* FWbina
 // --------------------------------------------------------------------
 void IWRAM_CODE Check_FW_update(/*u16 Current_FW_ver,u16 Built_in_ver*/)
 {
-	u16 DEair_FW_readver = 2;//Read_FPGA_ver();
-	u16 DEair_FW_ver = DEair_FW_readver & 0x00FF;
+	u16 DEair_FW_readver = Read_FPGA_ver() & 0x00FF;
+	//u16 DEair_FW_ver = DEair_FW_readver ;
 
 	//check FW
-	scanKeys();
-	u16 keys = keysDown();	
+	//scanKeys();
+	//u16 keys = keysDown();	
 	//
 	//if((DEair_FW_readver & 0xF000) == 0xC000){
 		//if((DEair_FW_ver < LX16_FW_built_in_ver)   /*|| (keys & KEY_L) */ ){
-			FW_update(DEair_FW_readver,LX16_FW_built_in_ver,deair_FW3_bin,deair_FW3_bin_size,LX16_FW_crc32,LX16_wirte_address);
+			//FW_update(DEair_FW_readver,LX16_FW_built_in_ver,deair_FW3_bin,deair_FW3_bin_size,LX16_FW_crc32,LX16_write_address);
 		//}
 	//}		
+	if(DEair_FW_readver < LX16_FW_built_in_ver){
+		FW_update(DEair_FW_readver,LX16_FW_built_in_ver,LX16_newomega_top_bin_address,LX16_newomega_top_bin_size,LX16_FW_crc32,LX16_write_address);
+	}
 }
 // --------------------------------------------------------------------
 static const u32 crc32tab[] = {

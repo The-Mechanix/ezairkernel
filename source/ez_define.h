@@ -48,7 +48,9 @@
 #define SAVE_info_offset 0x780000
 #define NOR_info_offset 0x7A0000
 #define SET_info_offset 0x7C0000
+#define NOR_FAT_offset 0x7E0000
 
+#define  NOR_FAT_SIZE 960
 
 #define SAVER_FOLDER "/SAVER"
 
@@ -95,37 +97,37 @@
 
 
 
-#define assress_language 0
-#define assress_v_reset 1
-//#define assress_v_rts	2
-//#define assress_v_sleep 3
-#define assress_v_cheat 4
-//#define assress_edit_sleephotkey_0 5
-//#define assress_edit_sleephotkey_1 6
-//#define assress_edit_sleephotkey_2 7  
-//#define assress_edit_rtshotkey_0 8
-//#define assress_edit_rtshotkey_1 9
-//#define assress_edit_rtshotkey_2 10
-//#define assress_engine_sel  11
-#define assress_show_Thumbnail 12
-//#define assress_ingame_RTC_open_status 13
-#define assress_auto_save_sel 14
-#define assress_ModeB_INIT 15
-//#define assress_led_open_sel 16
-//#define assress_Breathing_R 17
-//#define assress_Breathing_G 18
-//#define assress_Breathing_B 19
-//#define assress_SD_R 20
-//#define assress_SD_G 21
-//#define assress_SD_B 22
+#define address_language 0
+#define address_v_reset 1
+//#define address_v_rts	2
+//#define address_v_sleep 3
+#define address_v_cheat 4
+//#define address_edit_sleephotkey_0 5
+//#define address_edit_sleephotkey_1 6
+//#define address_edit_sleephotkey_2 7  
+//#define address_edit_rtshotkey_0 8
+//#define address_edit_rtshotkey_1 9
+//#define address_edit_rtshotkey_2 10
+//#define address_engine_sel  11
+#define address_show_Thumbnail 12
+//#define address_ingame_RTC_open_status 13
+#define address_auto_save_sel 14
+#define address_ModeB_INIT 15
+//#define address_led_open_sel 16
+//#define address_Breathing_R 17
+//#define address_Breathing_G 18
+//#define address_Breathing_B 19
+//#define address_SD_R 20
+//#define address_SD_G 21
+//#define address_SD_B 22
 
-#define assress_saveMODE 64
-#define assress_max 65
+#define address_saveMODE 64
+#define address_max 65
 
 
-#define LX16_FW_built_in_ver 3
+#define LX16_FW_built_in_ver 5
 
 #define LX16_newomega_top_bin_address (void*)0x08195000
 #define LX16_newomega_top_bin_size  0x716A0
-#define LX16_wirte_address 0x100000
-#define LX16_FW_crc32 0x0BE63A59
+#define LX16_write_address 0x100000
+#define LX16_FW_crc32 0xA6AAFD98

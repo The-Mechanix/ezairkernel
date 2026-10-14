@@ -1,0 +1,23 @@
+# ---- 编译产物 ----
+# ezairkernel.bin 由 Link_kernel_image.exe 链接 .gba 与 image.bin 生成
+*.gba
+*.elf
+*.o
+*.d
+build/
+ezairkernel.bin
+clean.bat.tmp
+
+# ---- 固件二进制(原作者所有,不含入本仓库) ----
+# 代码中的引用已注释,见 source/Ezcard_OP.c
+# 由 source/bin2c.bat 从 deair_FW3.bin 生成 deair_FW3.h
+source/deair_FW3.bin
+source/deair_FW3.h
+
+# ---- 编辑器 / 系统文件 ----
+.vscode/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store

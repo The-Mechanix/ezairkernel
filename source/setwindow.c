@@ -106,9 +106,9 @@ u32 Setting_window(void)
 	{
 		language_sel = 1;
 	}	
-	v_reset = Read_SET_info(assress_v_reset);
+	v_reset = Read_SET_info(address_v_reset);
 
-	v_cheat = Read_SET_info(assress_v_cheat);
+	v_cheat = Read_SET_info(address_v_cheat);
 	if( (v_reset != 0x0) && (v_reset != 0x1))
 	{
 		v_reset = 0x0;
@@ -374,7 +374,7 @@ u32 Setting_window(void)
 											if(edit_datetime[_DAY]==30) {edit_datetime[_DAY]=1;} else {edit_datetime[_DAY]++;}
 										break;
 										case 2:
-											if((edit_datetime[_YEAR]%4==0 && edit_datetime[_DAY]==9) || (edit_datetime[_YEAR]%4>0 && edit_datetime[_DAY]==28)) {edit_datetime[_DAY]=1;} else {edit_datetime[_DAY]++;}
+											if((edit_datetime[_YEAR]%4==0 && edit_datetime[_DAY]==29) || (edit_datetime[_YEAR]%4>0 && edit_datetime[_DAY]==28)) {edit_datetime[_DAY]=1;} else {edit_datetime[_DAY]++;}
 										break;
 									}
 								break;
@@ -574,7 +574,7 @@ u32 Setting_window(void)
 									{
 										save_setw_info();
 										Set_OK = 0;	
-										gl_auto_save_sel = Read_SET_info(assress_auto_save_sel);
+										gl_auto_save_sel = Read_SET_info(address_auto_save_sel);
 										if( (gl_auto_save_sel != 0x0) && (gl_auto_save_sel != 0x1))
 										{
 											gl_auto_save_sel = 0x1;
@@ -611,22 +611,22 @@ void save_setw_info(void)
 	u32 address;
 		
 	if(language_sel == 0x0){//english						
-		SET_info_buffer[assress_language] = 0xE1E1;
+		SET_info_buffer[address_language] = 0xE1E1;
 	}
 	else{					
-		SET_info_buffer[assress_language] = 0xE2E2;
+		SET_info_buffer[address_language] = 0xE2E2;
 	}	
 	
-	SET_info_buffer[assress_v_reset] = v_reset;
-	SET_info_buffer[assress_v_cheat] = v_cheat;	
+	SET_info_buffer[address_v_reset] = v_reset;
+	SET_info_buffer[address_v_cheat] = v_cheat;	
 	
-	SET_info_buffer[assress_show_Thumbnail] = gl_show_Thumbnail;		
+	SET_info_buffer[address_show_Thumbnail] = gl_show_Thumbnail;		
 	
-	SET_info_buffer[assress_auto_save_sel] = auto_save_sel;
-	SET_info_buffer[assress_ModeB_INIT] = ModeB_INIT;	
+	SET_info_buffer[address_auto_save_sel] = auto_save_sel;
+	SET_info_buffer[address_ModeB_INIT] = ModeB_INIT;	
 	
 
-	for(address=60;address < assress_max;address++)
+	for(address=60;address < address_max;address++)
 	{
 		SET_info_buffer[address] = Read_SET_info(address);
 	}		
