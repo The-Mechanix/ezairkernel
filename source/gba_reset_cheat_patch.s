@@ -1,3 +1,4 @@
+@ AIR A04: equivalent KEYINPUT halfword and count-down cheat-loop optimization.
 @;--------------------------------------------------------------------
 	.section   	.iwram,"ax",%progbits
 		
@@ -103,45 +104,55 @@ CHEAT_irq:
 	TSTEQ		R1, #0x10000000
 	LDREQ		PC, [R0,#-0xC]			@;old_interrupt_handler
 
-	ldr 		r2,[r0,#REG_P1]
-	bic 		r2,r2,#0xFF000000
-	bic 		r2,r2,#0x00FF0000
+	mov		r2,#REG_P1 @ ARM7 LDRH immediate is only 8 bits; use an offset register.
+	ldrh	r2,[r0,r2] @ Same low halfword, without two masks.
 	
-	@;adr r3,Reset_key @
-	@;ldr r3,[r3]
-	cmp r2,#0xF7		@;L+R+start		
-	beq reset_now	
-
-	@;adr r3,Cheat_key @
-	@;ldr r3,[r3]
-	cmp r2,#0xFB  @		@;L+R+select	
+	.global AirResetBranch, AirCheatCheck, AirChainIRQ
+	cmp r2,#0xF7			@ L+R+Start
+AirResetBranch:				@ Replaced with NOP if reset is disabled.
+	beq reset_now
+AirCheatCheck:				@ Chain immediately when there are no cheats.
+	cmp r2,#0xFB			@ L+R+Select
 	beq Set_cheat_switch	
 
 
-	@;check cheat
+	@ A04: bit0 is enabled; bit1 latches the existing cheat chord. No new RAM.
 	adrl 		r2,CheatONOFF
 	ldr 		r2,[r2]
-	ldr 		r2,[r2] @	
+	ldr 		r2,[r2]
+	tst		r2,#2
+	bne		Release_cheat_key
+Check_cheat_enabled:
+	and		r2,r2,#1
 	cmp 		r2,#1
 	bne 		nocheat
 	stmfd   SP!, {r4-r6}	
 	adrl 		r5,CHEAT
 	adrl		r6,Cheat_count
 	ldr			r2,[r6]
+	cmp		r2,#0
+	beq			cheat_loop_end
 cheat_loop:
-	cmp			r2,#0
-	beq			cheat_loop_end	
 	ldmia   r5!,{r3-r4}
 	strb		r4,[r3]
-	sub 		r2,#0x01
-	b				cheat_loop
+	subs	r2,r2,#0x01
+	bne			cheat_loop
 cheat_loop_end:
 	ldmfd   SP!, {r4-r6}
 nocheat:
+AirChainIRQ:
 	ldr 		pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine									
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 reset_now:
+	@ Disable interrupts and all DMA before copying or remapping game memory.
+	mov r2,#0
+	add r3,r0,#0x200
+	strh r2,[r3,#8]
+	strh r2,[r0,#REG_DM0CNT_H]
+	strh r2,[r0,#REG_DM1CNT_H]
+	strh r2,[r0,#REG_DM2CNT_H]
+	strh r2,[r0,#REG_DM3CNT_H]
 	adr r1,reset_code
 	adr r3,reset_end
 	mov r2,#0x02000000
@@ -153,11 +164,6 @@ copy_loop:
 	mov r0,#0x02000000
 	add r0,r0,#1
 	bx r0
-@;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-Cheat_key:
-	.word 0xFB @;L+R+select
-Reset_key:
-	.word 0xF7 @;L+R+Start
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 	.align	
 	.thumb
@@ -186,20 +192,19 @@ reset_code:
 	strh r0,[r4]
 	strh r1,[r5]
 
-	@lsr r0,r3,#12 @;#0x0008000 r0
-	@add r0,#2 		@;#0x0008002 r0
-	mov r0,#0x1
-
+	mov r0,#1			@ Existing Air OS page 0, mode 1.
 	strh r0,[r6]
 	strh r1,[r7]
 
-	lsl r1,r0,#11 @;#0x4000000
-	sub r1,r1,#8  @;#0x3FFFFFA
-	mov r0,#0xfc  @;#252 r0
-	str r0,[r1]   @;#0x3FFFFFA (mirror of #0x3007FFA
+	mov r0,#0xfc			@ RegisterRamReset preserves the executing stub.
 	swi 0x01
+	ldr r1,rom_boot_flag
+	mov r0,#0
+	strb r0,[r1]			@ SoftReset to cartridge ROM.
 	swi 0x00
-	.align	
+	.align
+rom_boot_flag:
+	.word 0x03007FFA
 reset_end:
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 	.arm
@@ -210,33 +215,42 @@ reset_end:
 @;------------------------------------------------------
 @;------------------------------------------------------
 @;------------------------------------------------------
+@ A04: clear the held bit only after the chord is released. Preserve r3.
+Release_cheat_key:
+	stmfd	sp!,{r3}
+	bic		r3,r2,#2
+	adrl	r2,CheatONOFF
+	ldr		r2,[r2]
+	str		r3,[r2]
+	mov		r2,r3
+	ldmfd	sp!,{r3}
+	b		Check_cheat_enabled
+
 Set_cheat_switch:
-	mov		r3,#0x4000000
-	mov 	r2,#0
-	strh 	r2,[r3,#208]
-	
-	ADR r2,CheatONOFF
-	ldr	r2,[r2]
-	ldr r3,[r2]
-	cmp r3,#1
-	beq call_CheatOFF
-	@;set on
-	@;===================================================	
-call_CheatON:
-	mov r3,#1
-set_Cheat:
-	ADR r2,CheatONOFF
-	ldr	r2,[r2]
-	str r3,[r2]
-	
-	mov		r3,#0x4000000
-	mov 	r2,#1
-	strh 	r2,[r3,#208]
-	b nocheat
-	@;===================================================		
-call_CheatOFF:
-	mov r3,#0
-	b   set_Cheat
+	adr		r2,CheatONOFF
+	ldr		r2,[r2]
+	ldr		r3,[r2]
+	tst		r3,#2
+	bne		Cheat_key_still_held
+	add		r3,r0,#0x200 @ IME is REG_BASE+0x208, not decimal208 (DMA2 count).
+	mov		r2,#0
+	strh	r2,[r3,#8]
+	adr		r2,CheatONOFF
+	ldr		r2,[r2]
+	ldr		r3,[r2]
+	cmp		r3,#1 @ Preserve the original fresh-toggle flags at the IRQ continuation.
+	eor		r3,r3,#1
+	orr		r3,r3,#2
+	str		r3,[r2]
+	add		r3,r0,#0x200
+	mov		r2,#1
+	strh	r2,[r3,#8]
+	mov		r3,r0
+	b		nocheat
+Cheat_key_still_held:
+	and		r2,r3,#1
+	mov		r3,r0
+	b		Check_cheat_enabled
 
 	.ltorg	
 	@;--------------

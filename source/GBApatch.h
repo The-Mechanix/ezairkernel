@@ -1,3 +1,5 @@
+/* Unofficial AIR A03 (2026-11-23): full-kernel follow-up repairs; see REVIEW_A03.md. */
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
 #include <gba_base.h>
 
 #include "ff.h"
@@ -15,6 +17,7 @@ typedef struct SPatchInfo
 extern FIL gfile;
 
 
+extern const u32 AirResetBranch[], AirCheatCheck[], AirChainIRQ[];
 extern void CHEAT_ReplaceIRQ_start(void);
 extern void CHEAT_ReplaceIRQ_end(void);
 extern void CHEAT_Return_address_L(void);
@@ -50,3 +53,9 @@ u32 Check_game_RTS_FAT(TCHAR *filename,u32 game_save_rts);
 void IWRAM_CODE PatchInternal(u32* Data,int iSize,u32 offset);
 
 void Patch_somegame(u32 *Data);
+int AirValidateAddon(void);
+int AirCheckAddonSlot(FIL *file, u32 filesize, u8 savemode);
+int AirPatchOverflowed(void);
+int AirPrepareNesPatch(FIL *file, u32 filesize);
+int AirValidateEntry(u32 instruction, u32 filesize);
+int AirResolveNesAddon(u32 filesize);

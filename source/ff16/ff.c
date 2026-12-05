@@ -1,5 +1,6 @@
+/* Unofficial AIR A05 (2026-11-23): cross-system review; see REVIEW_A05.md. */
 /*----------------------------------------------------------------------------/
-/  FatFs - Generic FAT Filesystem Module  R0.16                               /
+/  FatFs - Generic FAT Filesystem Module  R0.16 w/patch 2                     /
 /-----------------------------------------------------------------------------/
 /
 / Copyright (C) 2025, ChaN, all right reserved.
@@ -41,6 +42,9 @@
 #define MAX_FAT16	0xFFF5			/* Max FAT16 clusters (differs from specs, but right for real DOS/Windows behavior) */
 #define MAX_FAT32	0x0FFFFFF5		/* Max FAT32 clusters (not defined in specs, practical limit) */
 #define MAX_EXFAT	0x7FFFFFFD		/* Max exFAT clusters (differs from specs, implementation limit) */
+#define MIN_EXFAT   0x100           /* Min exFAT clusters (R0.16 patch 2) */
+#define MIN_FAT12   32              /* Minimum clusters (R0.16 patch 1) */
+#define MIN_VOLUME  64              /* Minimum volume sectors (R0.16 patch 1) */
 
 
 /* Character code support macros */
@@ -1063,10 +1067,13 @@ static FRESULT sync_window (	/* Returns FR_OK or FR_DISK_ERR */
 
 	if (fs->wflag) {	/* Is the disk access window dirty? */
 		if (disk_write(fs->pdrv, fs->win, fs->winsect, 1) == RES_OK) {	/* Write it back into the volume */
-			fs->wflag = 0;	/* Clear window dirty flag */
-			if (fs->winsect - fs->fatbase < fs->fsize) {	/* Is it in the 1st FAT? */
-				if (fs->n_fats == 2) disk_write(fs->pdrv, fs->win, fs->winsect + fs->fsize, 1);	/* Reflect it to 2nd FAT if needed */
+			/* AIR A05: retain the dirty window until the required FAT mirror
+			   also succeeds. A reported hard error must reach the caller. */
+			if (fs->winsect - fs->fatbase < fs->fsize && fs->n_fats == 2 &&
+				disk_write(fs->pdrv, fs->win, fs->winsect + fs->fsize, 1) != RES_OK) {
+				return FR_DISK_ERR;
 			}
+			fs->wflag = 0;	/* Clear only after all required writes succeeded. */
 		} else {
 			res = FR_DISK_ERR;
 		}
@@ -1759,6 +1766,10 @@ static FRESULT dir_sdi (	/* FR_OK(0):succeeded, !=0:error */
 /* Directory handling - Move directory table index next                  */
 /*-----------------------------------------------------------------------*/
 
+#if FF_FS_EXFAT && !FF_FS_READONLY
+static FRESULT finish_exfat_dir_growth(DIR* dp, DWORD last_cluster);
+#endif
+
 static FRESULT dir_next (	/* FR_OK(0):succeeded, FR_NO_FILE:End of table, FR_DENIED:Could not stretch */
 	DIR* dp,				/* Pointer to the directory object */
 	int stretch				/* 0: Do not stretch table, 1: Stretch table if needed */
@@ -1795,7 +1806,12 @@ static FRESULT dir_next (	/* FR_OK(0):succeeded, FR_NO_FILE:End of table, FR_DEN
 					if (clst == 1) return FR_INT_ERR;			/* Internal error */
 					if (clst == 0xFFFFFFFF) return FR_DISK_ERR;	/* Disk error */
 					if (dir_clear(fs, clst) != FR_OK) return FR_DISK_ERR;	/* Clean up the stretched table */
-					if (FF_FS_EXFAT) dp->obj.stat |= 4;			/* exFAT: The directory has been stretched */
+#if FF_FS_EXFAT
+                    if (fs->fs_type == FS_EXFAT) {
+                        FRESULT extended = finish_exfat_dir_growth(dp, clst);
+                        if (extended != FR_OK) return extended;
+                    }
+#endif
 #else
 					if (!stretch) dp->sect = 0;					/* (this line is to suppress compiler warning) */
 					dp->sect = 0; return FR_NO_FILE;			/* Report EOT */
@@ -1840,6 +1856,22 @@ static FRESULT dir_alloc (	/* FR_OK(0):succeeded, !=0:error */
 			if ((fs->fs_type == FS_EXFAT) ? (int)((dp->dir[XDIR_Type] & 0x80) == 0) : (int)(dp->dir[DIR_Name] == DDEM || dp->dir[DIR_Name] == 0)) {	/* Is the entry free? */
 #else
 			if (dp->dir[DIR_Name] == DDEM || dp->dir[DIR_Name] == 0) {	/* Is the entry free? */
+#endif
+#if FF_FS_EXFAT
+                /* Air: keep a new exFAT entry set inside one logical sector
+                   when it fits. An interrupted sector write sequence would
+                   otherwise expose an active primary with a missing stream
+                   or filename and block lookup of unrelated directory entries. */
+                if (fs->fs_type == FS_EXFAT && n == 0 && n_ent <= SS(fs) / SZDIRE &&
+                    n_ent > (SS(fs) - dp->dptr % SS(fs)) / SZDIRE) {
+                    /* 00h ends the directory. 01h is an unused entry which
+                       readers skip and shorter future allocations can reuse
+                       (Microsoft exFAT specification, section 6.2.1). */
+                    if (dp->dir[XDIR_Type] == 0) {
+                        dp->dir[XDIR_Type] = 1;
+                        fs->wflag = 1;
+                    }
+                } else
 #endif
 				if (++n == n_ent) break;	/* Is a block of contiguous free entries found? */
 			} else {
@@ -2469,7 +2501,19 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 				}
 			} else {					/* SFN entry */
 				if (ord == 0 && sum == sum_sfn(dp->dir)) break;	/* LFN matched? */
-				if (!(dp->fn[NSFLAG] & NS_LOSS) && !memcmp(dp->dir, dp->fn, 11)) break;	/* SFN matched? */
+				if (!(dp->fn[NSFLAG] & NS_LOSS) && !memcmp(dp->dir, dp->fn, 11)) {
+					/* Air names saves by the full ROM stem. Never access a
+					   different long name via a short save alias, even at boot.
+					   An LFN match already returned above. Leave FatFs's own
+					   numbered-name collision probes and ordinary SFNs alone. */
+					if (dp->blk_ofs != 0xFFFFFFFF && !(dp->fn[NSFLAG] & NS_NOLFN)) {
+						const BYTE *ext = dp->fn + 8;
+						if (!memcmp(ext, "SAV", 3) || !memcmp(ext, "ESV", 3) ||
+						    !memcmp(ext, "SSV", 3) || !memcmp(ext, "NSV", 3))
+							return FR_INVALID_NAME;
+					}
+					break;
+				}
 				ord = 0xFF; dp->blk_ofs = 0xFFFFFFFF;	/* Not matched, reset LFN sequence */
 			}
 		}
@@ -2487,6 +2531,40 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 
 
 #if !FF_FS_READONLY
+#if FF_FS_EXFAT
+/* AIR A06. A 17-19 entry set may need two new clusters on volumes with
+   512-byte clusters. Finish each extension before dir_next follows the new
+   edge again, and record the actual growth in the directory's stream. */
+static FRESULT finish_exfat_dir_growth(DIR* dp, DWORD last_cluster)
+{
+    FATFS* fs = dp->obj.fs;
+    FRESULT res = fill_first_frag(&dp->obj);
+    if (res != FR_OK) return res;
+    res = fill_last_frag(&dp->obj, last_cluster, 0xFFFFFFFF);
+    if (res != FR_OK || dp->obj.sclust == 0) return res; /* Root has no stream entry. */
+
+    DIR parent;
+    res = load_obj_xdir(&parent, &dp->obj);
+    if (res != FR_OK) return res;
+    dp->obj.objsize += (DWORD)fs->csize * SS(fs);
+    st_64(fs->dirbuf + XDIR_FileSize, dp->obj.objsize);
+    st_64(fs->dirbuf + XDIR_ValidFileSize, dp->obj.objsize);
+    fs->dirbuf[XDIR_GenFlags] = dp->obj.stat | 1;
+    res = store_xdir(&parent);
+#if FF_FS_RPATH
+    if (res == FR_OK) {
+        for (UINT i = 1; i <= fs->xcwds.depth; ++i) {
+            if (fs->xcwds.tbl[i].d_scl == dp->obj.sclust) {
+                fs->xcwds.tbl[i].d_size = (DWORD)dp->obj.objsize | dp->obj.stat;
+                break;
+            }
+        }
+    }
+#endif
+    return res;
+}
+#endif
+
 /*-----------------------------------------------------------------------*/
 /* Register an object to the directory                                   */
 /*-----------------------------------------------------------------------*/
@@ -2511,32 +2589,6 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 		res = dir_alloc(dp, n_ent);		/* Allocate directory entries */
 		if (res != FR_OK) return res;
 		dp->blk_ofs = dp->dptr - SZDIRE * (n_ent - 1);	/* Set the allocated entry block offset */
-
-		if (dp->obj.stat & 4) {			/* Has the directory been stretched by new allocation? */
-			dp->obj.stat &= ~4;
-			res = fill_first_frag(&dp->obj);	/* Fill the first fragment on the FAT if needed */
-			if (res != FR_OK) return res;
-			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed */
-			if (res != FR_OK) return res;
-			if (dp->obj.sclust != 0) {		/* Is it a sub-directory? */
-				DIR dj;
-
-				res = load_obj_xdir(&dj, &dp->obj);	/* Load the object status */
-				if (res != FR_OK) return res;
-				dp->obj.objsize += (DWORD)fs->csize * SS(fs);		/* Increase the directory size by cluster size */
-				st_64(fs->dirbuf + XDIR_FileSize, dp->obj.objsize);
-				st_64(fs->dirbuf + XDIR_ValidFileSize, dp->obj.objsize);
-				fs->dirbuf[XDIR_GenFlags] = dp->obj.stat | 1;	/* Update the allocation status */
-				res = store_xdir(&dj);				/* Store the object status */
-				if (res != FR_OK) return res;
-#if FF_FS_RPATH	/* Refrect changes to the current dir chain if the stretched dir is in it */
-				for (n = 1; n <= fs->xcwds.depth && dp->obj.sclust != fs->xcwds.tbl[n].d_scl; n++) ;	/* Check if the dir is in the current dir path */
-				if (n <= fs->xcwds.depth) {		/* If exist, update it */
-					fs->xcwds.tbl[n].d_size = (DWORD)dp->obj.objsize | dp->obj.stat;
-				}
-#endif
-			}
-		}
 
 		create_xdir(fs->dirbuf, fs->lfnbuf);	/* Create on-memory directory block to be written later */
 		return FR_OK;
@@ -3392,7 +3444,7 @@ static UINT check_fs (	/* 0:FAT/FAT32 VBR, 1:exFAT VBR, 2:Not FAT and valid BS, 
 			&& ld_16(fs->win + BPB_RsvdSecCnt) != 0		/* Properness of number of reserved sectors (MNBZ) */
 			&& (UINT)fs->win[BPB_NumFATs] - 1 <= 1		/* Properness of number of FATs (1 or 2) */
 			&& ld_16(fs->win + BPB_RootEntCnt) != 0		/* Properness of root dir size (MNBZ) */
-			&& (ld_16(fs->win + BPB_TotSec16) >= 128 || ld_32(fs->win + BPB_TotSec32) >= 0x10000)	/* Properness of volume size (>=128) */
+			&& (ld_16(fs->win + BPB_TotSec16) >= MIN_VOLUME || ld_32(fs->win + BPB_TotSec32) >= 0x10000)	/* Properness of volume size */
 			&& ld_16(fs->win + BPB_FATSz16) != 0) {		/* Properness of FAT size (MNBZ) */
 				return 0;	/* It can be presumed an FAT VBR */
 		}
@@ -3529,31 +3581,39 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 
 		if (ld_16(fs->win + BPB_FSVerEx) != 0x100) return FR_NO_FILESYSTEM;	/* Check exFAT version (must be version 1.0) */
 
-		if (1 << fs->win[BPB_BytsPerSecEx] != SS(fs)) {	/* (BPB_BytsPerSecEx must be equal to the physical sector size) */
+		if (fs->win[BPB_BytsPerSecEx] > 12 || (1u << fs->win[BPB_BytsPerSecEx]) != SS(fs)) {	/* (BPB_BytsPerSecEx must be equal to the physical sector size) */
 			return FR_NO_FILESYSTEM;
 		}
 
 		maxlba = ld_64(fs->win + BPB_TotSecEx) + bsect;	/* Last LBA of the volume + 1 */
-		if (!FF_LBA64 && maxlba >= 0x100000000) return FR_NO_FILESYSTEM;	/* (It cannot be accessed in 32-bit LBA) */
+		if (maxlba <= bsect || (!FF_LBA64 && maxlba >= 0x100000000)) return FR_NO_FILESYSTEM;	/* (It cannot be accessed in 32-bit LBA) */
 
 		fs->fsize = ld_32(fs->win + BPB_FatSzEx);		/* Number of sectors per FAT */
 
 		fs->n_fats = fs->win[BPB_NumFATsEx];			/* Number of FATs */
 		if (fs->n_fats != 1) return FR_NO_FILESYSTEM;	/* (Supports only 1 FAT) */
 
-		fs->csize = 1 << fs->win[BPB_SecPerClusEx];		/* Cluster size */
-		if (fs->csize == 0)	return FR_NO_FILESYSTEM;	/* (Must be 1..32768 sectors) */
+		if (fs->win[BPB_SecPerClusEx] > 15) return FR_NO_FILESYSTEM;
+		fs->csize = 1u << fs->win[BPB_SecPerClusEx];
 
 		ncl = ld_32(fs->win + BPB_NumClusEx);			/* Number of clusters */
-		if (ncl > MAX_EXFAT) return FR_NO_FILESYSTEM;	/* (Too many clusters) */
+		if (ncl < MIN_EXFAT || ncl > MAX_EXFAT) return FR_NO_FILESYSTEM; /* Wrong cluster count */
 		fs->n_fatent = ncl + 2;
 
-		/* Boundaries and Limits */
+		/* Check offsets before narrowing to the SD bus address width. The
+		   two boot regions, FAT and data clusters must be disjoint. */
+		DWORD fat_ofs = ld_32(fs->win + BPB_FatOfsEx);
+		DWORD data_ofs = ld_32(fs->win + BPB_DataOfsEx);
+		if (fat_ofs < 24 || fat_ofs >= data_ofs ||
+		    fs->fsize > data_ofs - fat_ofs ||
+		    (QWORD)fs->fsize * (SS(fs) / 4) < fs->n_fatent ||
+		    (QWORD)ncl * fs->csize + data_ofs > maxlba - bsect)
+			return FR_NO_FILESYSTEM;
 		fs->volbase = bsect;
-		fs->database = bsect + ld_32(fs->win + BPB_DataOfsEx);
-		fs->fatbase = bsect + ld_32(fs->win + BPB_FatOfsEx);
-		if (maxlba < (QWORD)fs->database + ncl * fs->csize) return FR_NO_FILESYSTEM;	/* (Volume size must not be smaller than the size required) */
+		fs->fatbase = bsect + fat_ofs;
+		fs->database = bsect + data_ofs;
 		fs->dirbase = ld_32(fs->win + BPB_RootClusEx);
+		if (fs->dirbase < 2 || fs->dirbase >= fs->n_fatent) return FR_NO_FILESYSTEM;
 
 		/* Get bitmap location and check if it is contiguous (implementation assumption) */
 		so = i = 0;
@@ -3568,12 +3628,23 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 		}
 		bcl = ld_32(fs->win + i + 20);				/* Bitmap cluster */
 		if (bcl < 2 || bcl >= fs->n_fatent) return FR_NO_FILESYSTEM;	/* (Wrong cluster#) */
+		/* find_bitmap/change_bitmap address one bit per data cluster.
+		   Never let a short allocation map spill into another file. */
+		DWORD bytes = (ncl + 7) / 8;
+		DWORD last = bcl + ((bytes - 1) / SS(fs)) / fs->csize;
+		if ((fs->win[i + 1] & 1) || ld_64(fs->win + i + 24) < bytes ||
+		    last >= fs->n_fatent || (fs->dirbase >= bcl && fs->dirbase <= last))
+			return FR_NO_FILESYSTEM;
 		fs->bitbase = fs->database + fs->csize * (bcl - 2);	/* Bitmap sector */
 		for (;;) {	/* Check if bitmap is contiguous */
 			if (move_window(fs, fs->fatbase + bcl / (SS(fs) / 4)) != FR_OK) return FR_DISK_ERR;
 			cv = ld_32(fs->win + bcl % (SS(fs) / 4) * 4);
-			if (cv == 0xFFFFFFFF) break;				/* Last link? */
-			if (cv != ++bcl) return FR_NO_FILESYSTEM;	/* Fragmented bitmap? */
+			if (bcl == last) {
+				if (cv != 0xFFFFFFFF && (cv != bcl + 1 || cv >= fs->n_fatent))
+					return FR_NO_FILESYSTEM;
+				break;  /* All clusters used by the bitmap are present. */
+			}
+			if (cv != ++bcl) return FR_NO_FILESYSTEM;
 		}
 #if !FF_FS_READONLY
 		fs->last_clst = fs->free_clst = 0xFFFFFFFF;		/* Invalidate cluster allocation information */
@@ -3590,6 +3661,7 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 
 		fasize = ld_16(fs->win + BPB_FATSz16);		/* Number of sectors per FAT */
 		if (fasize == 0) fasize = ld_32(fs->win + BPB_FATSz32);
+		if (fasize >= 0x200000) return FR_NO_FILESYSTEM;
 		fs->fsize = fasize;
 
 		fs->n_fats = fs->win[BPB_NumFATs];				/* Number of FATs */
@@ -3610,13 +3682,14 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 
 		/* Determine the FAT sub type */
 		sysect = nrsv + fasize + fs->n_rootdir / (SS(fs) / SZDIRE);	/* RSV + FAT + DIR */
-		if (tsect < sysect) return FR_NO_FILESYSTEM;	/* (Invalid volume size) */
+		if (tsect < sysect || bsect + (LBA_t)tsect < bsect) return FR_NO_FILESYSTEM;	/* (Invalid volume size) */
 		nclst = (tsect - sysect) / fs->csize;			/* Number of clusters */
 		if (nclst == 0) return FR_NO_FILESYSTEM;		/* (Invalid volume size) */
 		fmt = 0;
 		if (nclst <= MAX_FAT32) fmt = FS_FAT32;
 		if (nclst <= MAX_FAT16) fmt = FS_FAT16;
 		if (nclst <= MAX_FAT12) fmt = FS_FAT12;
+		if (nclst <= MIN_FAT12) fmt = 0;
 		if (fmt == 0) return FR_NO_FILESYSTEM;
 
 		/* Boundaries and Limits */
@@ -3627,7 +3700,17 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 		if (fmt == FS_FAT32) {
 			if (ld_16(fs->win + BPB_FSVer32) != 0) return FR_NO_FILESYSTEM;	/* (Must be FAT32 revision 0.0) */
 			if (fs->n_rootdir != 0) return FR_NO_FILESYSTEM;	/* (BPB_RootEntCnt must be 0) */
-			fs->dirbase = ld_32(fs->win + BPB_RootClus32);	/* Root directory start cluster */
+			/* BPB_ExtFlags bit 7 selects a single active FAT. The data
+			   offset above still includes both on-card copies. */
+			BYTE flags = fs->win[BPB_ExtFlags32];
+			if (flags & 0x80) {
+				BYTE active = flags & 15;
+				if (active >= fs->n_fats) return FR_NO_FILESYSTEM;
+				fs->fatbase += active * fs->fsize;
+				fs->n_fats = 1;
+			}
+			fs->dirbase = ld_32(fs->win + BPB_RootClus32);
+			if (fs->dirbase < 2 || fs->dirbase >= fs->n_fatent) return FR_NO_FILESYSTEM;	/* Root directory start cluster */
 			szbfat = fs->n_fatent * 4;					/* (Needed FAT size) */
 		} else {
 			if (fs->n_rootdir == 0)	return FR_NO_FILESYSTEM;	/* (BPB_RootEntCnt must not be 0) */
@@ -3642,7 +3725,7 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 		fs->last_clst = fs->free_clst = 0xFFFFFFFF;		/* Invalidate cluster allocation information */
 		fs->fsi_flag = 0x80;	/* Disable FSInfo by default */
 		if (fmt == FS_FAT32
-			&& ld_16(fs->win + BPB_FSInfo32) == 1	/* FAT32: Enable FSInfo feature only if FSInfo sector is next to VBR */
+			&& nrsv > 1 && ld_16(fs->win + BPB_FSInfo32) == 1	/* FAT32: Enable FSInfo feature only if FSInfo sector is next to VBR */
 			&& move_window(fs, bsect + 1) == FR_OK)
 		{
 			fs->fsi_flag = 0;
@@ -5254,6 +5337,82 @@ FRESULT f_mkdir (
 
 
 
+/* Unofficial AIR A06. At the critical section in f_rename, two completed
+   entries may temporarily refer to one chain. f_unlink would free the chain
+   underneath the surviving entry. Resolve only known same-directory rename
+   partners, after matching their actual entries and allocation metadata. */
+struct air_file_identity {
+    DWORD cluster;
+    FSIZE_t size, valid_size;
+    DWORD modified;
+    BYTE allocation;
+};
+
+static void air_file_identity(DIR* dp, struct air_file_identity* file)
+{
+#if FF_FS_EXFAT
+    if(dp->obj.fs->fs_type == FS_EXFAT) {
+        BYTE* entry = dp->obj.fs->dirbuf;
+        file->cluster = ld_32(entry + XDIR_FstClus);
+        file->size = ld_64(entry + XDIR_FileSize);
+        file->valid_size = ld_64(entry + XDIR_ValidFileSize);
+        file->modified = ld_32(entry + XDIR_ModTime);
+        file->allocation = entry[XDIR_GenFlags] & 2;
+        return;
+    }
+#endif
+    file->cluster = ld_clust(dp->obj.fs, dp->dir);
+    file->size = ld_32(dp->dir + DIR_FileSize);
+    file->valid_size = file->size;
+    file->modified = ld_32(dp->dir + DIR_ModTime);
+    file->allocation = 0;
+}
+
+FRESULT f_air_drop_alias(const TCHAR* keep, const TCHAR* redundant, int* removed)
+{
+    FATFS* fs;
+    DIR entry;
+    DEF_NAMEBUFF
+    struct air_file_identity survivor, alias;
+    DWORD parent, offset;
+    FRESULT result = mount_volume(&keep, &fs, FA_WRITE);
+    *removed = 0;
+    if(result != FR_OK) LEAVE_FF(fs, result);
+    INIT_NAMEBUFF(fs);
+    entry.obj.fs = fs;
+    result = follow_path(&entry, keep);
+    if(result == FR_OK && (entry.obj.attr & AM_DIR || entry.fn[NSFLAG] & (NS_DOT | NS_NONAME)))
+        result = FR_DENIED;
+    if(result == FR_OK) {
+        parent = entry.obj.sclust;
+        offset = entry.dptr;
+        air_file_identity(&entry, &survivor);
+        result = follow_path(&entry, redundant);
+        if(result == FR_OK && ((entry.obj.attr & AM_DIR) || (entry.fn[NSFLAG] & (NS_DOT | NS_NONAME)) ||
+                              parent != entry.obj.sclust || offset == entry.dptr))
+            result = FR_DENIED;
+        if(result == FR_OK) {
+            air_file_identity(&entry, &alias);
+            if(alias.cluster != 0 && alias.cluster == survivor.cluster) {
+                if(alias.cluster < 2 || alias.cluster >= fs->n_fatent || alias.size != survivor.size ||
+                   alias.valid_size != survivor.valid_size || alias.modified != survivor.modified ||
+                   alias.allocation != survivor.allocation) result = FR_INT_ERR;
+                else {
+#if FF_FS_LOCK
+                    result = chk_share(&entry, 2);
+#endif
+                    if(result == FR_OK) result = dir_remove(&entry);
+                    if(result == FR_OK) result = sync_fs(fs);
+                    if(result == FR_OK) *removed = 1;
+                }
+            }
+        }
+    }
+    FREE_NAMEBUFF();
+    if(result == FR_NO_FILE) result = FR_OK;
+    LEAVE_FF(fs, result);
+}
+
 /*-----------------------------------------------------------------------*/
 /* API: Rename a File/Directory                                          */
 /*-----------------------------------------------------------------------*/
@@ -5526,7 +5685,7 @@ FRESULT f_getlabel (
 					WCHAR hs;
 					UINT nw;
 
-					for (si = di = hs = 0; si < dj.dir[XDIR_NumLabel]; si++) {	/* Extract volume label from 83 entry */
+					for (si = di = hs = 0; si < dj.dir[XDIR_NumLabel] && si < 11; si++) {	/* Extract volume label from 83 entry */
 						wc = ld_16(dj.dir + XDIR_Label + si * 2);
 						if (hs == 0 && IsSurrogate(wc)) {	/* Is the code a surrogate? */
 							hs = wc; continue;
@@ -6157,7 +6316,7 @@ FRESULT f_mkfs (
 			}
 		}
 	}
-	if (sz_vol < 128) LEAVE_MKFS(FR_MKFS_ABORTED);	/* Check if volume size is >=128 sectors */
+	if (sz_vol < MIN_VOLUME) LEAVE_MKFS(FR_MKFS_ABORTED);	/* Check minimum volume size */
 
 	/* Now start to create an FAT volume at b_vol and sz_vol */
 

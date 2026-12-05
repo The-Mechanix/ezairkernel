@@ -1,3 +1,4 @@
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
 /*-----------------------------------------------------------------------*/
 /* Low level disk I/O module SKELETON for FatFs     (C)ChaN, 2025        */
 /*-----------------------------------------------------------------------*/
@@ -55,7 +56,7 @@ DSTATUS disk_status (
 		return stat;
 	}
 	return STA_NOINIT;*/
-	return RES_OK;
+	return pdrv == 0 ? 0 : STA_NOINIT;
 }
 
 
@@ -94,7 +95,7 @@ DSTATUS disk_initialize (
 		return stat;
 	}
 	return STA_NOINIT;*/
-	return RES_OK;
+	return pdrv == 0 ? 0 : STA_NOINIT;
 }
 
 
@@ -143,9 +144,9 @@ DRESULT disk_read (
 	}
 
 	return RES_PARERR;*/
-	DRESULT res;
-	res = Read_SD_sectors(sector, count, buff);
-	return res;
+    if (pdrv != 0 || !buff || !count || count > 0xffff ||
+        sector > 0xffffffffUL - (count - 1)) return RES_PARERR;
+    return Read_SD_sectors((u32)sector, (u16)count, buff) ? RES_ERROR : RES_OK;
 }
 
 
@@ -196,9 +197,9 @@ DRESULT disk_write (
 	}
 
 	return RES_PARERR;*/
-	DRESULT res;
-	res = Write_SD_sectors(sector, count, buff);
-	return res;
+    if (pdrv != 0 || !buff || !count || count > 0xffff ||
+        sector > 0xffffffffUL - (count - 1)) return RES_PARERR;
+    return Write_SD_sectors((u32)sector, (u16)count, buff) ? RES_ERROR : RES_OK;
 }
 
 #endif
@@ -238,17 +239,31 @@ DRESULT disk_ioctl (
 	}
 
 	return RES_PARERR;*/
-	return RES_OK;
+    if (pdrv != 0) return RES_PARERR;
+    /* Writes already wait for the controller before returning. */
+    if (cmd == CTRL_SYNC) return RES_OK;
+    if (cmd == GET_SECTOR_SIZE && buff) {
+        *(WORD*)buff = 512;
+        return RES_OK;
+    }
+    return RES_PARERR;
 }
 /*-----------------------------------------------------------------------*/
 /* Get omega card time Functions                                               */
 /*-----------------------------------------------------------------------*/
-DWORD get_fattime (void)
+DWORD get_fattime(void)
 {
-		u8 datetime[7];
-		rtc_enable();
-		rtc_get(datetime);
-		rtc_disenable();	
-		return ((DWORD)(UNBCD(datetime[0])+20) << 25 | (DWORD)UNBCD(datetime[1]) << 21 | (DWORD)UNBCD(datetime[2]&0x3F) << 16 | (DWORD)UNBCD(datetime[4]&0x3F) << 11 | (DWORD)UNBCD(datetime[5]) << 5  | (DWORD)UNBCD(datetime[6]) >> 1   );
+    u8 raw[7], date[7];
+    u32 i;
+    rtc_enable();
+    rtc_get(raw);
+    rtc_disenable();
+    raw[2] &= 0x3f;
+    raw[4] &= 0x3f;
+    for (i = 0; i < 7; ++i) date[i] = UNBCD(raw[i]);
+    rtc_normalize_datetime(date);
+    return ((DWORD)(date[0] + 20) << 25) | ((DWORD)date[1] << 21) |
+           ((DWORD)date[2] << 16) | ((DWORD)date[4] << 11) |
+           ((DWORD)date[5] << 5) | ((DWORD)date[6] >> 1);
 }
 

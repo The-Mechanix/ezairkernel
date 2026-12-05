@@ -196,7 +196,7 @@ typedef struct {
 	FATFS*	fs;			/* Pointer to the volume holding this object */
 	WORD	id;			/* Volume mount ID when this object was opened */
 	BYTE	attr;		/* Object attribute */
-	BYTE	stat;		/* Object chain status (exFAT: b1-0: =0:not contiguous, =2:contiguous, =3:fragmented in this session, b2:sub-directory stretched) */
+	BYTE	stat;		/* Object chain status (exFAT: b1-0: =0:not contiguous, =2:contiguous, =3:fragmented in this session) */
 	DWORD	sclust;		/* Object data cluster (0:no data or root directory) */
 	FSIZE_t	objsize;	/* Object size (valid when sclust != 0) */
 #if FF_FS_EXFAT
@@ -334,6 +334,9 @@ FRESULT f_findfirst (DIR* dp, FILINFO* fno, const TCHAR* path, const TCHAR* patt
 FRESULT f_findnext (DIR* dp, FILINFO* fno);							/* Find next file */
 FRESULT f_mkdir (const TCHAR* path);								/* Create a sub directory */
 FRESULT f_unlink (const TCHAR* path);								/* Delete an existing file or directory */
+/* AIR save transactions: drop only a proven duplicate directory entry from an
+   interrupted rename; leave its still-referenced allocation chain intact. */
+FRESULT f_air_drop_alias(const TCHAR* keep, const TCHAR* redundant, int* removed);
 FRESULT f_rename (const TCHAR* path_old, const TCHAR* path_new);	/* Rename/Move a file or directory */
 FRESULT f_stat (const TCHAR* path, FILINFO* fno);					/* Get file status */
 FRESULT f_chmod (const TCHAR* path, BYTE attr, BYTE mask);			/* Change attribute of a file/dir */

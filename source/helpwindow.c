@@ -1,3 +1,7 @@
+/* Unofficial AIR A05 (2026-11-23): cross-system review; see REVIEW_A05.md. */
+/* Unofficial AIR A04 (2026-11-23): ROM flow, addon and emulator follow-up; see REVIEW_A04.md. */
+/* Unofficial AIR A03 (2026-11-23): full-kernel follow-up repairs; see REVIEW_A03.md. */
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
 #include <gba_systemcalls.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +13,7 @@
 #include "ezkernel.h"
 #include "RTC.h"
 #include "draw.h"
+#include "air_theme.h"
 #include "Ezcard_OP.h"
 
 
@@ -26,46 +31,27 @@ void Show_ver(void)
 	Rev = FPGAver & 0xF000;
 }
 //---------------------------------------------------------------------------------
-void Show_help_window()
+
+void Show_help_window(void)
 {
-	char msg[20];
-	
-	u32 linex= 15;
-	
-	Show_ver();
-	if(gl_select_lang == 0xE1E1)//english
-	{
-		DrawPic((u16*)gImage_English_manual, 240-70, 160-70, 70, 70, 0, 0, 1);//
-	}
-	else{
-		DrawPic((u16*)gImage_Chinese_manual, 240-70, 160-70, 70, 70, 0, 0, 1);//
-	}
-	DrawHZText12("L + R + START :",0,3,20+linex*0, gl_color_selected,1);
-		DrawHZText12(gl_LRSTART_help,0,92,20+linex*0, gl_color_text,1);
-		
-	DrawHZText12("L + R + SELECT:",0,3,20+linex*1, gl_color_selected,1);
-		DrawHZText12(gl_LRSELECT_help,0,92,20+linex*1, gl_color_text,1);		
-		
-	DrawHZText12("SELECT        :",0,3,20+linex*2, gl_color_selected,1);
-		DrawHZText12(gl_SELECT_help,0,92,20+linex*2, gl_color_text,1);
-		
-	DrawHZText12("L + A         :",0,3,20+linex*3, gl_color_selected,1);
-		DrawHZText12(gl_L_A_help,0,92,20+linex*3, gl_color_text,1);
-		
-	DrawHZText12("L+START       :",0,3,20+linex*4, gl_color_selected,1);
-		DrawHZText12(gl_LSTART_help,0,92,20+linex*4, gl_color_text,1);	
-	
-	sprintf(msg,"Rev.%s","Air");
-	DrawHZText12(msg,0,3,149, gl_color_text,1);	
-				
-	DrawHZText12(gl_online_manual,0,240-70-7,77, gl_color_text,1);
-	while(1)
-	{
-		VBlankIntrWait(); 	
-		scanKeys();
-		u16 keys = keysUp();
-		if (keys & KEY_L) {//return
-			return;
-		}	
-	}
+    const int english = gl_select_lang == 0xE1E1;
+    const char *const keys[] = {"START", "SELECT", "L + A", "L + START", "L + R + START", "L + R + SELECT"};
+    char *const actions[] = {
+        english ? "Library tools" : "游戏工具", gl_SELECT_help, gl_L_A_help, gl_LSTART_help,
+        gl_LRSTART_help, gl_LRSELECT_help
+    };
+    Show_ver();
+    for (u32 row = 0; row < 6; row++) {
+        u32 y = 21 + row * 13;
+        DrawHZText12((char *)keys[row], 14, 4, y, AIR_UI_ACCENT, 1);
+        DrawHZText12(actions[row], 20, 94, y, gl_color_text, 1);
+    }
+    DrawPic(english ? gImage_English_manual : gImage_Chinese_manual, 170, 90, 70, 70, 0, 0, 1);
+    DrawHZText12(english ? "Mode B" : "模式 B", 24, 4, 104, AIR_UI_ACCENT, 1);
+    DrawHZText12(english ? "Back up in Mode A first." : "切换前先在模式 A 备份存档。", 26, 4, 117, gl_color_text, 1);
+    while (1) {
+        VBlankIntrWait();
+        scanKeys();
+        if (keysUp() & (KEY_L | KEY_B)) return;
+    }
 }

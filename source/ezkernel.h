@@ -1,3 +1,4 @@
+/* Unofficial AIR A03 (2026-11-23): full-kernel follow-up repairs; see REVIEW_A03.md. */
 //#ifndef	EZKERNEL_HEADER
 //#define EZKERNEL_HEADER
 
@@ -59,5 +60,6 @@ void delay(u32 R0);
 u32 LoadRTSfile(TCHAR *filename);
 void ShowTime(u32 page_num ,u32 page_mode);
 u8 NOR_list_MENU(u32 show_offset,	u32 file_select);
-u8 SD_list_MENU(u32 show_offset,	u32 file_select,u32 play_re);
+u8 SD_list_MENU(u32 show_offset, u32 file_select);
 //#endif
+void Show_error_num(u8 error_num);

@@ -12,6 +12,10 @@
 #define DEBUG
 
 #define VideoBuffer    (u16*)0x6000000
+#define AIR_LIST_CLOCK_X 120
+#define AIR_LIST_CLOCK_Y 3
+#define AIR_LIST_CLOCK_WIDTH 50
+#define AIR_SETTINGS_CLOCK_WIDTH (23 * 6)
 #define Vcache         (u16*)pReadCache
 #define RGB(r,g,b) ((r)+(g<<5)+(b<<10))
 
@@ -129,5 +133,4 @@
 
 #define LX16_newomega_top_bin_address (void*)0x08195000
 #define LX16_newomega_top_bin_size  0x716A0
-#define LX16_write_address 0x100000
 #define LX16_FW_crc32 0xA6AAFD98

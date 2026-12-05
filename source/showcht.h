@@ -1,3 +1,4 @@
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
 #include <gba_base.h>
 
 
@@ -23,6 +24,8 @@ typedef struct ST_entry_{
 
 //int Get_KEY_val(FIL* file,char*KEY_section,char*KEY_secval,char getbuff[]);
 int Show_all_KEY_val(FIL* file);
-u32 Check_cht_file(TCHAR *gamefilename);
+u32 Check_cheat_file(TCHAR *gamefilename);
 void Open_cht_file(TCHAR *gamefilename,u32 havecht);
 void Trim(char s[]);
+#define AIR_CHEAT_CAPACITY 3000
+extern ST_entry pCHEAT[AIR_CHEAT_CAPACITY] EWRAM_BSS;

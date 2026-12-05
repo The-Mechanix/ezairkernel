@@ -1,3 +1,4 @@
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
 #include <gba_base.h>
 
 #define UNBCD(x) (((x) & 0xF) + (((x) >> 4) * 10))
@@ -18,3 +19,7 @@ int rtc_read(void);
 int rtc_get(u8 *data);
 int rtc_gettime(u8 *data);
 void rtc_set(u8 *data);
+
+/* Binary calendar fields in year, month, day, weekday, hour, minute, second order. */
+u8 rtc_days_in_month(u8 year, u8 month);
+void rtc_normalize_datetime(u8 *data);

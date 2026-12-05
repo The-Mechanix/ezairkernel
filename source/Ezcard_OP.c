@@ -1,3 +1,7 @@
+/* Unofficial AIR A05 (2026-11-23): cross-system review; see REVIEW_A05.md. */
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
+/* Modified in the unofficial AIR A01 review (2026-11-22):
+   bound NOR index reads and propagate SD transfer failures. See AUDIT_A01.md. */
 #include <gba_video.h>
 #include <gba_interrupt.h>
 #include <gba_systemcalls.h>
@@ -25,12 +29,12 @@ extern u8 NOR_FAT_buffer[NOR_FAT_SIZE]EWRAM_BSS;
 // --------------------------------------------------------------------
 void IWRAM_CODE SetSDControl(u16  control)
 {
-	*(u16 *)0x9fe0000 = 0xd200;
-	*(u16 *)0x8000000 = 0x1500;
-	*(u16 *)0x8020000 = 0xd200;
-	*(u16 *)0x8040000 = 0x1500;
-	*(u16 *)0x9400000 = control;
-	*(u16 *)0x9fc0000 = 0x1500;
+	*(vu16 *)0x9fe0000 = 0xd200;
+	*(vu16 *)0x8000000 = 0x1500;
+	*(vu16 *)0x8020000 = 0xd200;
+	*(vu16 *)0x8040000 = 0x1500;
+	*(vu16 *)0x9400000 = control;
+	*(vu16 *)0x9fc0000 = 0x1500;
 }
 // --------------------------------------------------------------------
 void IWRAM_CODE SD_Enable(void)
@@ -77,15 +81,16 @@ u32 IWRAM_CODE Wait_SD_Response()
 // --------------------------------------------------------------------
 u32 IWRAM_CODE Read_SD_sectors(u32 address,u16 count,u8* SDbuffer)
 {
+    if (!SDbuffer || !count || address > 0xffffffffUL - (count - 1)) return 1;
 	SD_Enable();
 	
-	u16 i;
+	u32 i;
 	u16 blocks;
 	u32 res;
-	u32 times=2;
 	u16 maxsec=4;
 	for(i=0;i<count;i+=maxsec)
 	{
+		u32 times=2; /* Retry budget belongs to this transfer, not the whole request. */
 		blocks = (count-i>maxsec)?maxsec:(count-i);
 			
 	read_again:
@@ -107,9 +112,18 @@ u32 IWRAM_CODE Read_SD_sectors(u32 address,u16 count,u8* SDbuffer)
 			{
 				delay(5000);
 				goto read_again;
-			}			
+			}
+			SD_Disable();
+			return 1; /* Never report stale transfer-buffer data as a successful read. */
 		}
-		dmaCopy((void*)0x9E00000, SDbuffer+i*512, blocks*512);
+        if ((unsigned long)SDbuffer & 1) {
+            u32 half;
+            for (half = 0; half < (u32)blocks * 256; half++) {
+                u16 value = ((vu16*)0x9E00000)[half];
+                SDbuffer[i*512 + half*2] = value & 0xff;
+                SDbuffer[i*512 + half*2 + 1] = value >> 8;
+            }
+        } else dmaCopy((void*)0x9E00000, SDbuffer+i*512, blocks*512);
 	}
 	SD_Disable();
 	return 0;
@@ -117,16 +131,22 @@ u32 IWRAM_CODE Read_SD_sectors(u32 address,u16 count,u8* SDbuffer)
 // --------------------------------------------------------------------
 u32 IWRAM_CODE Write_SD_sectors(u32 address,u16 count, const u8* SDbuffer)
 {
+    if (!SDbuffer || !count || address > 0xffffffffUL - (count - 1)) return 1;
 	SD_Enable();
 	SD_Read_state();
-	u16 i;
+	u32 i;
 	u16 blocks;
 	u32 res;
 	for(i=0;i<count;i+=4)
 	{
 		blocks = (count-i>4)?4:(count-i);
 			
-		dmaCopy( SDbuffer+i*512,(void*)0x9E00000, blocks*512);	
+        if ((unsigned long)SDbuffer & 1) {
+            u32 half;
+            for (half = 0; half < (u32)blocks * 256; half++)
+                ((vu16*)0x9E00000)[half] = (u16)SDbuffer[i*512 + half*2] |
+                    ((u16)SDbuffer[i*512 + half*2 + 1] << 8);
+        } else dmaCopy(SDbuffer+i*512, (void*)0x9E00000, blocks*512);	
 		*(vu16 *)0x9fe0000 = 0xd200;
 		*(vu16 *)0x8000000 = 0x1500;
 		*(vu16 *)0x8020000 = 0xd200;
@@ -138,7 +158,10 @@ u32 IWRAM_CODE Write_SD_sectors(u32 address,u16 count, const u8* SDbuffer)
 				
 		res = Wait_SD_Response();
 		if(res==1)
+		{
+			SD_Disable();
 			return 1;
+		}
 	}
 	delay(3000);
 	SD_Disable();
@@ -149,12 +172,15 @@ u32 IWRAM_CODE Write_SD_sectors(u32 address,u16 count, const u8* SDbuffer)
 u16 IWRAM_CODE Read_S98NOR_ID()
 {
 	u16 ID1;
+	u16 previous_ime = REG_IME;
+	REG_IME = 0;
 	*((vu16 *)(FlashBase_S98)) = 0xF0 ;	
 	*((vu16 *)(FlashBase_S98+0x555*2)) = 0xAA;
 	*((vu16 *)(FlashBase_S98+0x2AA*2)) = 0x55;
 	*((vu16 *)(FlashBase_S98+0x555*2)) = 0x90;
 	ID1 = *((vu16 *)(FlashBase_S98+0xE*2));
 	*((vu16 *)(FlashBase_S98)) = 0xF0 ;	
+	REG_IME = previous_ime;
 	return ID1;
 }	
 // --------------------------------------------------------------------
@@ -171,12 +197,12 @@ void IWRAM_CODE SetRompage_MODE(u16 page,u16 MODE)
 // --------------------------------------------------------------------
 void  IWRAM_CODE SetbufferControl(u16  control)
 {
-	*(u16 *)0x9fe0000 = 0xd200;
-	*(u16 *)0x8000000 = 0x1500;
-	*(u16 *)0x8020000 = 0xd200;
-	*(u16 *)0x8040000 = 0x1500;
-	*(u16 *)0x9420000 = control;//A1
-	*(u16 *)0x9fc0000 = 0x1500;
+	*(vu16 *)0x9fe0000 = 0xd200;
+	*(vu16 *)0x8000000 = 0x1500;
+	*(vu16 *)0x8020000 = 0xd200;
+	*(vu16 *)0x8040000 = 0x1500;
+	*(vu16 *)0x9420000 = control;//A1
+	*(vu16 *)0x9fc0000 = 0x1500;
 }
 // --------------------------------------------------------------------
 void IWRAM_CODE SetPSRampage(u16 page)
@@ -200,37 +226,14 @@ void IWRAM_CODE SetRampage(u16 page)
 }
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
-void IWRAM_CODE Send_FATbuffer(u32*buffer,u32 mode)
-{	
-	SetbufferControl(1);
-	dmaCopy(buffer,(void*)0x9E00000, 0x400);
-	if(mode==2)
-	{
-		SetbufferControl(0);
-		return;
-	}
-	SetbufferControl(3);	
-	if(mode==1)
-	{
-		SetbufferControl(0);
-		return;
-	}
-			
-	u16 res;
-	while(1)
-	{
-		res = SD_Response();
-		if(res != 0x0000)
-			break;
-	}
-	
-	while(1)
-	{
-		res = SD_Response();	
-		if(res != 0x0001)
-			break;
-	}
-	SetbufferControl(0);		
+/* Installed games need a parameter transfer. The Air kernel has no
+   direct SD-to-PSRAM launch path or asynchronous transfer to poll here. */
+void IWRAM_CODE Send_FATbuffer(const u32 *buffer)
+{
+    SetbufferControl(1);
+    dmaCopy(buffer, (void *)0x9E00000, FAT_table_size);
+    SetbufferControl(3);
+    SetbufferControl(0);
 }
 // --------------------------------------------------------------------
 #define	RESET_EWRAM		  (1<<0)	/*!< Clear 256K on-board WRAM			*/
@@ -246,6 +249,9 @@ extern u16 gl_ingame_RTC_open_status;
 
 void IWRAM_CODE SetRompageWithHardReset(u16 page,u32 bootmode)
 {
+	/* This handoff never returns to the menu. Keep IRQs masked from
+	   before the OS mapping disappears until the BIOS reset. */
+	REG_IME = 0;
 	Set_RTC_status(gl_ingame_RTC_open_status);
 	SetRompage_MODE(page,SYSTEM_MODE_GAME);
 	RegisterRamReset(RESET_EWRAM|RESET_PALETTE| RESET_VRAM|RESET_OAM |RESET_SIO | RESET_SOUND | RESET_OTHER);
@@ -257,24 +263,21 @@ void IWRAM_CODE SetRompageWithHardReset(u16 page,u32 bootmode)
 	}
 }
 // --------------------------------------------------------------------
-void IWRAM_CODE ReadSram(u32 address, u8* data , u32 size )
+/* The save bus uses ordered byte transfers, including for 64 KiB banks. */
+void IWRAM_CODE ReadSram(u32 address, u8 *data, u32 size)
 {
-	register unsigned int i ;
-	for(i=0;i<size;i++)
-	{
-		data[i]=*(u8*)(address+i);			
-	}
+    const vu8 *src = (const vu8 *)address;
+    if (!size) return;
+    do *data++ = *src++; while (--size);
 }
-// --------------------------------------------------------------------
-void IWRAM_CODE WriteSram(u32 address, u8* data , u32 size )
+
+void IWRAM_CODE WriteSram(u32 address, u8 *data, u32 size)
 {
-	register unsigned int i ;
-	for(i=0;i<size;i++)
-	{
-		*(vu8*)(address+i)=data[i];		
-	}
+    vu8 *dst = (vu8 *)address;
+    if (!size) return;
+    do *dst++ = *data++; while (--size);
 }
-// --------------------------------------------------------------------
+
 void IWRAM_CODE Bank_Switching(u8 bank)
 {
 	*((vu8 *)(SAVE_sram_base+0x5555)) = 0xAA ;
@@ -283,12 +286,24 @@ void IWRAM_CODE Bank_Switching(u8 bank)
 	*((vu8 *)(SAVE_sram_base+0x0000)) = bank ;	
 }
 // --------------------------------------------------------------------
-void IWRAM_CODE Save_info_2_NOR(u32 info_offset, u16 * info_buffer,u32 buffersize)
+int IWRAM_CODE Save_info_2_NOR(u32 info_offset, u16 * info_buffer,u32 buffersize)
 {
+    /* Even an empty payload would formerly erase a sector. Accept only
+       the four complete records owned by the kernel before writing. */
+    if (!info_buffer || ((unsigned long)info_buffer & 1)) return 0;
+    if (info_offset == SAVE_info_offset || info_offset == SET_info_offset) {
+        if (buffersize != 0x200) return 0;
+    } else if (info_offset == NOR_info_offset) {
+        if (buffersize != sizeof pNorFS) return 0;
+    } else if (info_offset == NOR_FAT_offset) {
+        if (buffersize != NOR_FAT_SIZE) return 0;
+    } else return 0;
 	u32 offset;
 	vu16* buf = (vu16*)info_buffer ;
 	register u32 loopwrite ;
 	vu16 v1,v2;
+	u16 previous_ime = REG_IME;
+	REG_IME = 0;
 
 	*((vu16 *)(FlashBase_S98)) = 0xF0 ;	
 	
@@ -321,6 +336,8 @@ void IWRAM_CODE Save_info_2_NOR(u32 info_offset, u16 * info_buffer,u32 buffersiz
 	}			
 
 	*((vu16 *)(FlashBase_S98)) = 0xF0;	
+	REG_IME = previous_ime;
+	return 1; /* Caller verifies the persisted record. */
 }
 
 // --------------------------------------------------------------------
@@ -334,15 +351,19 @@ void IWRAM_CODE Save_NORgame_info(u16 * NOR_info_buffer,u32 buffersize)
 	Save_info_2_NOR(NOR_info_offset, NOR_info_buffer,buffersize);
 }
 // --------------------------------------------------------------------
-void IWRAM_CODE Save_SET_info(u16 * SET_info_buffer,u32 buffersize)
+int IWRAM_CODE Save_SET_info(u16 *buffer, u32 buffersize)
 {
-	Save_info_2_NOR(SET_info_offset, SET_info_buffer,buffersize);
+    if (!Save_info_2_NOR(SET_info_offset, buffer, buffersize)) return 0;
+    const vu16 *stored = (vu16 *)(FlashBase_S98 + SET_info_offset);
+    for (u32 i = 0; i < buffersize / sizeof *buffer; i++)
+        if (stored[i] != buffer[i]) return 0;
+    return 1;
 }
 // --------------------------------------------------------------------
 void IWRAM_CODE Read_NORgame_info()
 {
 	register u32 loopwrite ;
-	for(loopwrite=0;loopwrite<sizeof(FM_NOR_FS)*0x40;loopwrite++)
+	for(loopwrite=0;loopwrite<sizeof(pNorFS)/(sizeof(u16));loopwrite++)
 	{
 		((u16*)pNorFS)[loopwrite] = *((vu16 *)(FlashBase_S98+NOR_info_offset+loopwrite*2));
 	}
@@ -379,18 +400,18 @@ u8 IWRAM_CODE Get_NOR_FAT_info(u32 offset)
 // --------------------------------------------------------------------
 void IWRAM_CODE Save_NOR_FAT_info(void)
 {
-	Save_info_2_NOR(NOR_FAT_offset, NOR_FAT_buffer,NOR_FAT_SIZE);
+	Save_info_2_NOR(NOR_FAT_offset, (u16*)NOR_FAT_buffer,NOR_FAT_SIZE);
 }
 
 // --------------------------------------------------------------------
 void IWRAM_CODE SetSPIControl(u16  control)
 {
-	*(u16 *)0x9fe0000 = 0xd200;
-	*(u16 *)0x8000000 = 0x1500;
-	*(u16 *)0x8020000 = 0xd200;
-	*(u16 *)0x8040000 = 0x1500;
-	*(u16 *)0x9660000 = control;
-	*(u16 *)0x9fc0000 = 0x1500;
+	*(vu16 *)0x9fe0000 = 0xd200;
+	*(vu16 *)0x8000000 = 0x1500;
+	*(vu16 *)0x8020000 = 0xd200;
+	*(vu16 *)0x8040000 = 0x1500;
+	*(vu16 *)0x9660000 = control;
+	*(vu16 *)0x9fc0000 = 0x1500;
 }
 // --------------------------------------------------------------------
 void IWRAM_CODE SPI_Enable(void)
@@ -414,153 +435,32 @@ u16 IWRAM_CODE Read_FPGA_ver(void)
 	return Read_SPI;
 }
 // --------------------------------------------------------------------
-void IWRAM_CODE SetSPIWrite(u16  control)
-{
-	*(u16 *)0x9fe0000 = 0xd200;
-	*(u16 *)0x8000000 = 0x1500;
-	*(u16 *)0x8020000 = 0xd200;
-	*(u16 *)0x8040000 = 0x1500;
-	*(u16 *)0x9680000 = control;
-	*(u16 *)0x9fc0000 = 0x1500;
-}
-// --------------------------------------------------------------------
-void IWRAM_CODE SPI_Write_Enable(void)
-{
-	SetSPIWrite(1);
-}
-// --------------------------------------------------------------------
-void IWRAM_CODE SPI_Write_Disable(void)
-{
-	SetSPIWrite(0);
-}
-// --------------------------------------------------------------------
 void IWRAM_CODE Set_RTC_status(u16  status)
 {
-	*(u16 *)0x9fe0000 = 0xd200;
-	*(u16 *)0x8000000 = 0x1500;
-	*(u16 *)0x8020000 = 0xd200;
-	*(u16 *)0x8040000 = 0x1500;
-	*(u16 *)0x96A0000 = status;
-	*(u16 *)0x9fc0000 = 0x1500;
+	*(vu16 *)0x9fe0000 = 0xd200;
+	*(vu16 *)0x8000000 = 0x1500;
+	*(vu16 *)0x8020000 = 0xd200;
+	*(vu16 *)0x8040000 = 0x1500;
+	*(vu16 *)0x96A0000 = status;
+	*(vu16 *)0x9fc0000 = 0x1500;
 }
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
 // --------------------------------------------------------------------
-void IWRAM_CODE FW_update(u16 DEcard_FW_readver,u16 FW_built_in_ver,void* FWbinaddress,u32 FWsize,u32 build_crc32,u32 FW_write_address)
-{
-	vu16 busy;
-	vu32 offset;
-	u32 offset_Y = 5;
-	u32 line_x = 17;
-	char msg[100];
-	
-	//DEBUG_printf("FW_update");
-	//wait_btn();
-	Clear(0, 0, 240, 160, RGB(0,18,24), 1);
-	
-	sprintf(msg,"Rev.Air FIRMWARE UPDATE");
-	DrawHZText12(msg,0,57,offset_Y+0*line_x, 0x7FFF,1);	
-	
-	u32 get_crc32 = crc32( FWbinaddress, FWsize);
-	//DEBUG_printf("get_crc32 %x ",get_crc32);
-	//wait_btn();
-	
-	if(get_crc32 != build_crc32)
-	{
-			sprintf(msg,"check crc32 error! crc32=%x",get_crc32);		
-			DrawHZText12(msg,0,2,offset_Y+1*line_x, RGB(31,00,00),1);
-			sprintf(msg,"press [B] to return");
-			DrawHZText12(msg,0,2,offset_Y+2*line_x, 0x7FFF,1);	
-			while(1)
-			{
-				VBlankIntrWait();	
-				
-				scanKeys();
-				u16 keys = keysDown();
-						
-				if (keys & KEY_B) {
-					return;
-				}
-			}		
-	}
-
-	sprintf(msg,"Current firmware version: V%02d",DEcard_FW_readver&0xFF);
-	DrawHZText12(msg,0,2,offset_Y+1*line_x, 0x7FFF,1);	
-	
-	sprintf(msg,"Will be updated to version: V%02d",FW_built_in_ver);
-	DrawHZText12(msg,0,2,offset_Y+2*line_x, 0x7FFF,1);	
-
-	sprintf(msg,"Press [A] to update");
-	DrawHZText12(msg,0,2,offset_Y+4*line_x, 0x7FFF,1);	
-	sprintf(msg,"Press [B] to cancel");
-	DrawHZText12(msg,0,2,offset_Y+5*line_x, 0x7FFF,1);	
-	
-	while(1)
-	{
-		VBlankIntrWait();	
-		
-		scanKeys();
-		u16 keys = keysDown();
-				
-		if (keys & KEY_A) {
-			SPI_Write_Disable();
-			Clear(2, offset_Y+4*line_x,220,15,RGB(0,18,24),1);	
-			Clear(2, offset_Y+5*line_x,220,15,RGB(0,18,24),1);	
-		
-			sprintf(msg,"progress:");		
-			DrawHZText12(msg,0,2,offset_Y+6*line_x, 0x7FFF,1);
-									
-			for(offset = 0x0000;offset<FWsize;offset+=256)
-			{
-					
-				sprintf(msg," %lu%%",(offset*100/FWsize+1));
-				Clear(54, offset_Y+6*line_x,120,15,RGB(0,18,24),1);	
-				DrawHZText12(msg,0,54,offset_Y+6*line_x, 0x7FFF,1);	
-				
-				FAT_table_buffer[0] = (FW_write_address + offset);//omega DE 0x80000
-				
-				dmaCopy(FWbinaddress+offset,&FAT_table_buffer[1],256);  
-				Send_FATbuffer(FAT_table_buffer,2); 
-								   
-				SPI_Write_Enable();
-				while(1)
-				{
-					busy = SD_Response();
-					if(busy==0) break;
-				}
-				SPI_Write_Disable();
-				//DEBUG_printf("count %x ",count);
-				//break;								
-			}		
-			sprintf(msg,"update finished,power off manual");
-			DrawHZText12(msg,0,2,offset_Y+8*line_x, 0x7FFF,1);	
-			
-			while(1);
-			break;
-		}	
-		else if (keys & KEY_B) {
-			break;
-		}
-	}
-}
+/* FPGA programming is deliberately absent from this development kernel.
+   The supplied controller implementation is available only as a bitstream. */
 // --------------------------------------------------------------------
-void IWRAM_CODE Check_FW_update(/*u16 Current_FW_ver,u16 Built_in_ver*/)
+void IWRAM_CODE Check_FW_update(void)
 {
-	u16 DEair_FW_readver = Read_FPGA_ver() & 0x00FF;
-	//u16 DEair_FW_ver = DEair_FW_readver ;
-
-	//check FW
-	//scanKeys();
-	//u16 keys = keysDown();	
-	//
-	//if((DEair_FW_readver & 0xF000) == 0xC000){
-		//if((DEair_FW_ver < LX16_FW_built_in_ver)   /*|| (keys & KEY_L) */ ){
-			//FW_update(DEair_FW_readver,LX16_FW_built_in_ver,deair_FW3_bin,deair_FW3_bin_size,LX16_FW_crc32,LX16_write_address);
-		//}
-	//}		
-	if(DEair_FW_readver < LX16_FW_built_in_ver){
-		FW_update(DEair_FW_readver,LX16_FW_built_in_ver,LX16_newomega_top_bin_address,LX16_newomega_top_bin_size,LX16_FW_crc32,LX16_write_address);
-	}
+    u16 version = Read_FPGA_ver() & 0x00ff;
+    if (version == LX16_FW_built_in_ver) return;
+    Clear(0, 0, 240, 160, RGB(0,18,24), 1);
+    char message[36];
+    snprintf(message, sizeof message, "Air FPGA FW %u detected", (unsigned)version);
+    DrawHZText12(message, 0, 3, 32, 0x7fff, 1);
+    DrawHZText12("Kernel requires existing FW5", 0, 3, 55, 0x7fff, 1);
+    DrawHZText12("Power off. Keep your current FW.", 0, 3, 78, 0x7fff, 1);
+    while (1) VBlankIntrWait();
 }
 // --------------------------------------------------------------------
 static const u32 crc32tab[] = {

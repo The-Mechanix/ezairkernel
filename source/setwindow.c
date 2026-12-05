@@ -1,6 +1,9 @@
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
+/* AIR A02 (2026-11-22): validate calendar/settings data and preserve persisted fields. */
 #include <gba_systemcalls.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <gba_base.h>
 #include <gba_input.h>
 
@@ -9,6 +12,7 @@
 #include "ezkernel.h"
 #include "RTC.h"
 #include "draw.h"
+#include "air_theme.h"
 #include "Ezcard_OP.h"
 
 //extern const unsigned char __attribute__((aligned(4)))gImage_SET[76800];
@@ -22,9 +26,9 @@ extern u16 gl_ModeB_init;
 
 extern void CheckSwitch(void);
 extern void CheckLanguage(void);
-void save_setw_info(void);
+int save_setw_info(void);
 
-u16 SET_info_buffer [0x200]EWRAM_BSS;
+u16 SET_info_buffer[0x100] EWRAM_BSS;
 
 #define	K_A		 	 (0)
 #define	K_B		 	 (1)
@@ -54,11 +58,34 @@ void Draw_select_icon(u32 X,u32 Y,u32 mode)
 {
 	
 	Clear(X+2, Y+2, 8, 8, gl_color_text, 1);
-	Clear(X+3, Y+3, 6, 6, RGB(4,8,12), 1);
+	Clear(X+3, Y+3, 6, 6, AIR_UI_BG, 1);
 	if(mode)
 		Clear(X+4, Y+4, 4, 4, gl_color_selected, 1);
 }
 //---------------------------------------------------------------------------------
+static void ReadSettingsClock(u8 *time)
+{
+    static const u8 mask[7] = {0xff, 0x1f, 0x3f, 0x07, 0x3f, 0x7f, 0x7f};
+    rtc_enable();
+    rtc_get(time);
+    rtc_disenable();
+    for (unsigned i = 0; i < 7; ++i) time[i] = UNBCD(time[i] & mask[i]);
+    rtc_normalize_datetime(time);
+}
+
+static void DrawSettingsClock(const u8 *time, unsigned field, unsigned x, unsigned y)
+{
+    static const u8 start[] = {0, 5, 8, 11, 14, 17, 20};
+    static const u8 width[] = {4, 2, 2, 2, 2, 2, 3};
+    const char *const weekdays[] = {gl_Sun, gl_Mon, gl_Tues, gl_Wed, gl_Thur, gl_Fri, gl_Sat};
+    char text[32];
+    snprintf(text, sizeof text, "%04u/%02u/%02u %02u:%02u:%02u %s",
+             2000u + time[_YEAR], time[_MONTH], time[_DAY], time[_HOUR],
+             time[_MIN], time[_SEC], weekdays[time[_WKD]]);
+    DrawClockText((const u16 *)gImage_SET, x, y, AIR_SETTINGS_CLOCK_WIDTH, text,
+                  field < 7 ? start[field] * 6 : 0, field < 7 ? width[field] * 6 : 0);
+}
+
 u32 Setting_window(void)
 {
 	u16 keys;
@@ -73,15 +100,14 @@ u32 Setting_window(void)
 	
 	char msg[128];
 	u16 clean_color;
-	u16 clean_pos;
-	u16 clean_w;
+    unsigned clock_countdown = 0;
 	u32 re_show=1;
 
 	u32 addon_sel=2;
 	
 	
 	 
-	u8 datetime[7];
+    u8 datetime[7] = {0};
 	u8 edit_datetime[7]={0};
 	
 
@@ -98,6 +124,7 @@ u32 Setting_window(void)
 	u32 line_x = 17;
 	u32 line_MAX = 5;
 			
+reload_settings:
 	if(gl_select_lang == 0xE1E1)
 	{
 		language_sel = 0;
@@ -120,62 +147,52 @@ u32 Setting_window(void)
 	
 
 	//engine_sel = gl_engine_sel;
-	auto_save_sel = gl_auto_save_sel;
-	ModeB_INIT = gl_ModeB_init;
+	auto_save_sel = (gl_auto_save_sel <= 1) ? gl_auto_save_sel : 1;
+	ModeB_INIT = (gl_ModeB_init <= 1) ? gl_ModeB_init : 1;
 	
 	while(1)
 	{
 		VBlankIntrWait(); 	
 		
+		currstate = Set_OK;
 		if(re_show)
 		{	
 			//
-			sprintf(msg,"%s",gl_time);
-			DrawHZText12(msg,0,set_offset,y_offset,gl_color_selected,1);	
+			DrawHZText12(gl_time,0,set_offset,y_offset,gl_color_selected,1);	
 
 			//
-			sprintf(msg,"%s",gl_addon);
-			DrawHZText12(msg,0,set_offset,y_offset+line_x,gl_color_selected,1);	
+			DrawHZText12(gl_addon,0,set_offset,y_offset+line_x,gl_color_selected,1);	
 			
 				Draw_select_icon(x_offset,y_offset+line_x,v_reset);
-				sprintf(msg,"%s",gl_reset);
-				DrawHZText12(msg,0,x_offset+15,y_offset+line_x,(addon_sel==0)?gl_color_selected:gl_color_text,1);	
+				DrawHZText12(gl_reset,0,x_offset+15,y_offset+line_x,(addon_sel==0)?gl_color_selected:gl_color_text,1);	
 			
 				Draw_select_icon(x_offset+12*6,y_offset+line_x,v_cheat);
-				sprintf(msg,"%s",gl_cheat);
-				DrawHZText12(msg,0,x_offset+12*6+15,y_offset+line_x,(addon_sel==1)?gl_color_selected:gl_color_text,1);
+				DrawHZText12(gl_cheat,0,x_offset+12*6+15,y_offset+line_x,(addon_sel==1)?gl_color_selected:gl_color_text,1);
 			
-			//					
-			sprintf(msg,"%s",gl_language);
-			DrawHZText12(msg,0,set_offset,y_offset+line_x*2,gl_color_selected,1);			
+			//		
+			DrawHZText12(gl_language,0,set_offset,y_offset+line_x*2,gl_color_selected,1);			
 				Draw_select_icon(x_offset,y_offset+line_x*2,(language_sel == 0x0));
 				Draw_select_icon(x_offset+12*6,y_offset+line_x*2,(language_sel == 0x1));	
-				sprintf(msg,"%s",gl_en_lang);
-				DrawHZText12(msg,0,x_offset+15,y_offset+line_x*2,((language_sel==0)&&currstate&& (2== select))?gl_color_selected:gl_color_text,1);
-				sprintf(msg,"%s",gl_zh_lang);
-				DrawHZText12(msg,0,x_offset+12*6+15,y_offset+line_x*2,((language_sel==1)&&currstate&& (2== select))?gl_color_selected:gl_color_text,1);			
+				DrawHZText12(gl_en_lang,0,x_offset+15,y_offset+line_x*2,((language_sel==0)&&currstate&& (2== select))?gl_color_selected:gl_color_text,1);
+				DrawHZText12(gl_zh_lang,0,x_offset+12*6+15,y_offset+line_x*2,((language_sel==1)&&currstate&& (2== select))?gl_color_selected:gl_color_text,1);			
 			
 			//
-			VBlankIntrWait();			
-			sprintf(msg,"%s",gl_save);
-			DrawHZText12(msg,0,set_offset,y_offset+line_x*3,gl_color_selected,1);
+						
+			DrawHZText12(gl_save,0,set_offset,y_offset+line_x*3,gl_color_selected,1);
 				Draw_select_icon(x_offset,y_offset+line_x*3,(auto_save_sel == 0x1));
-				sprintf(msg,"%s",gl_auto_save);
-				DrawHZText12(msg,0,x_offset+15,y_offset+line_x*3,(auto_save_pos==0)?gl_color_selected:gl_color_text,1);	
+				DrawHZText12(gl_auto_save,0,x_offset+15,y_offset+line_x*3,(auto_save_pos==0)?gl_color_selected:gl_color_text,1);	
 
 			//
-			sprintf(msg,"%s",gl_modeB_INITstr);
-			DrawHZText12(msg,0,set_offset,y_offset+line_x*4,gl_color_selected,1);
+			DrawHZText12(gl_modeB_INITstr,0,set_offset,y_offset+line_x*4,gl_color_selected,1);
 			
 				Draw_select_icon(x_offset,y_offset+line_x*4,(ModeB_INIT == 0x0));
-				sprintf(msg,"%s",gl_modeB_RUMBLE);
-				DrawHZText12(msg,0,x_offset+15,y_offset+line_x*4,(ModeB_pos==0)?gl_color_selected:gl_color_text,1);									
+				DrawHZText12(gl_modeB_RUMBLE,0,x_offset+15,y_offset+line_x*4,(ModeB_pos==0)?gl_color_selected:gl_color_text,1);									
 				Draw_select_icon(x_offset+12*6,y_offset+line_x*4,(ModeB_INIT == 0x1));
-				sprintf(msg,"%s",gl_modeB_LINK);
-				DrawHZText12(msg,0,x_offset+12*6+15,y_offset+line_x*4,(ModeB_pos==1)?gl_color_selected:gl_color_text,1);	
+				DrawHZText12(gl_modeB_LINK,0,x_offset+12*6+15,y_offset+line_x*4,(ModeB_pos==1)?gl_color_selected:gl_color_text,1);	
 					
 					
 					
+			DrawHZText12(gl_select_lang == 0xE1E1 ? "A Edit / OK   B Back   L/R Pages" : "A ±à¼­/È·¶¨   B ·µ»Ø   L/R ·­Ò³", 37, 6, 139, AIR_UI_MUTED, 1);
 			u32 offsety;
 			for(line=0;line<line_MAX;line++)
 			{
@@ -214,63 +231,34 @@ u32 Setting_window(void)
 					sprintf(msg,"%s",gl_set_btn);
 				}
 				DrawHZText12(msg,0,200+5,offsety,gl_color_text,1);	
-				VBlankIntrWait();		
+						
 			}						
 		}		
 			
-		currstate=Set_OK;		
 		switch(currstate) {
 			case 0: //initial state
-				//get date and time 	
-				rtc_enable();
-				rtc_get(datetime);
-				rtc_disenable();				
-				char* wkday;
-				switch(UNBCD(datetime[3]&0x7))
-				{
-					case 0:wkday = gl_Sun;break;
-					case 1:wkday = gl_Mon;break;
-					case 2:wkday = gl_Tues;break;
-					case 3:wkday = gl_Wed;break;
-					case 4:wkday = gl_Thur;break;
-					case 5:wkday = gl_Fri;break;
-					case 6:wkday = gl_Sat;break;	
-					default:wkday = gl_Sun;break;	
-				}
-				
-				u8 HH = UNBCD(datetime[4]&0x3F);
-				u8 MM = UNBCD(datetime[5]&0x7F);
-				u8 SS = UNBCD(datetime[6]&0x7F);
-				if(HH >23)HH=0;
-				if(MM >59)MM=0;
-				if(SS >59)SS=0;
-				u8 month = UNBCD(datetime[1]&0x1F);
-				u8 day = UNBCD(datetime[2]&0x3F);	
-				if(month ==0)month=1;
-				if(day ==0)day=1;
-					
-				sprintf(msg,"%u/%02u/%02u %02d:%02d:%02d %s",UNBCD(datetime[0])+2000,month,day,HH,MM,SS, wkday);
-				ClearWithBG((u16*)gImage_SET,x_offset, y_offset, 22*6, 13, 1);	
-				DrawHZText12(msg,0,x_offset,y_offset,gl_color_text,1);	
-				VBlankIntrWait();
-
-
+                if (re_show || !clock_countdown) {
+                    u8 sample[7];
+                    ReadSettingsClock(sample);
+                    if (re_show || memcmp(sample, datetime, sizeof datetime))
+                        DrawSettingsClock(sample, 7, x_offset, y_offset);
+                    memcpy(datetime, sample, sizeof datetime);
+                    clock_countdown = 7;
+                } else {
+                    --clock_countdown;
+                }
 				re_show = 0;		
 				scanKeys();
 				keys = keysUp();//keysDown();
+				if (keys & KEY_B) return 0;
 				if (keys & KEY_A) {//set
+                    edit_pos = 0;
 					Set_OK_line = select;
 					Set_OK = 1;//!Set_OK;
 					re_show=1;
 
-					edit_datetime[_HOUR] 	= HH;//UNBCD(datetime[_HOUR]&0x3F);
-					edit_datetime[_MIN]		= MM;//UNBCD(datetime[_MIN]&0x7F);
-					edit_datetime[_SEC] 	= SS;//UNBCD(datetime[_SEC]&0x7F);
-					edit_datetime[_DAY] 	= day;//UNBCD(datetime[_DAY]&0x3F);
-					edit_datetime[_MONTH] = month;//UNBCD(datetime[_MONTH]&0x1F);
-					edit_datetime[_YEAR] 	= UNBCD(datetime[_YEAR]);
-					edit_datetime[_WKD] 	= UNBCD(datetime[_WKD]&0x7);	
-					
+                    memcpy(edit_datetime, datetime, sizeof edit_datetime);
+
 					if(select==1)
 					{
 						addon_sel = 0;
@@ -309,49 +297,8 @@ u32 Setting_window(void)
 					if(re_show)
 					{																
 						if(select ==0){
-							ClearWithBG((u16*)gImage_SET,x_offset, y_offset, 23*6, 13, 1);	
-							switch(edit_pos)
-							{
-								case 0:clean_pos = x_offset;
-									clean_w = 24;
-									break;
-								case 1:clean_pos = x_offset+6*5;
-									clean_w = 12;
-									break;
-								case 2:clean_pos = x_offset+6*8;
-									clean_w = 12;
-									break;
-								case 3:clean_pos = x_offset+6*11;
-									clean_w = 12;
-									break;
-								case 4:clean_pos = x_offset+6*14;
-									clean_w = 12;
-									break;
-								case 5:clean_pos = x_offset+6*17;
-									clean_w = 12;
-									break;
-								case 6:clean_pos = x_offset+6*20;
-									clean_w = 18;
-									break;	
-															
-							}
-							if(	edit_pos < 7)	
-								Clear(clean_pos,y_offset ,clean_w,13,gl_color_btn_clean,1);
-								
-							char* wkday;
-							switch(edit_datetime[_WKD])
-							{
-								case 0:wkday = gl_Sun;break;
-								case 1:wkday = gl_Mon;break;
-								case 2:wkday = gl_Tues;break;
-								case 3:wkday = gl_Wed;break;
-								case 4:wkday = gl_Thur;break;
-								case 5:wkday = gl_Fri;break;
-								case 6:wkday = gl_Sat;break;	
-								default:wkday = gl_Sun;break;	
-							}						
-							sprintf(msg,"20%02d/%02d/%02d %02d:%02d:%02d %s",edit_datetime[_YEAR],edit_datetime[_MONTH],edit_datetime[_DAY],edit_datetime[_HOUR],edit_datetime[_MIN],edit_datetime[_SEC] ,wkday);
-							DrawHZText12(msg,0,x_offset,y_offset,gl_color_text,1);	
+							rtc_normalize_datetime(edit_datetime);
+                            DrawSettingsClock(edit_datetime, edit_pos, x_offset, y_offset);
 						}
 						
 						
@@ -360,121 +307,30 @@ u32 Setting_window(void)
 					scanKeys();
 					keys = keysUp();//keysDown();
 					u16 keysrepeat = keysDownRepeat();
-					if(keysrepeat & KEY_UP) {
-						if(select ==0){
-							switch(edit_pos) {
-								case 2:
-									//day
-									switch(edit_datetime[_MONTH]) {
-										case 1: case 3: case 5: case 7: case 8: case 10: case 12:
-
-											if(edit_datetime[_DAY]==31) {edit_datetime[_DAY]=1;} else {edit_datetime[_DAY]++;}
-										break;
-										case 4: case 6: case 9: case 11:
-											if(edit_datetime[_DAY]==30) {edit_datetime[_DAY]=1;} else {edit_datetime[_DAY]++;}
-										break;
-										case 2:
-											if((edit_datetime[_YEAR]%4==0 && edit_datetime[_DAY]==29) || (edit_datetime[_YEAR]%4>0 && edit_datetime[_DAY]==28)) {edit_datetime[_DAY]=1;} else {edit_datetime[_DAY]++;}
-										break;
-									}
-								break;
-								case 1:
-									//month
-									if(edit_datetime[_MONTH]==12) {edit_datetime[_MONTH]=1;} else {edit_datetime[_MONTH]++;}
-								break;
-								case 0:
-									//year
-									if(edit_datetime[_YEAR]==99) {edit_datetime[_YEAR]=0;} else {edit_datetime[_YEAR]++;}
-								break;
-								case 6:
-									//week day
-									if(edit_datetime[_WKD]==6) {edit_datetime[_WKD]=0;} else {edit_datetime[_WKD]++;}
-								break;
-								case 3:
-									//hour
-									if(edit_datetime[_HOUR]==23) {edit_datetime[_HOUR]=0;} else {edit_datetime[_HOUR]++;}
-								break;
-								case 4:
-									//minute
-									if(edit_datetime[_MIN]==59) {edit_datetime[_MIN]=0;} else {edit_datetime[_MIN]++;}
-								break;
-								case 5:
-									//second
-									if(edit_datetime[_SEC]==59) {edit_datetime[_SEC]=0;} else {edit_datetime[_SEC]++;}
-								break;			
-							}
-											
-						}
-					
-						re_show = 1;								
-					} else if(keysrepeat & KEY_DOWN) {
-						if(select ==0){
-							switch(edit_pos) {
-								case 2:
-									switch(edit_datetime[_MONTH]) {
-										case 1: case 3: case 5: case 7: case 8: case 10: case 12:
-											if(edit_datetime[_DAY]==1) 
-											{
-												edit_datetime[_DAY]=31;
-											} 
-											else 
-											{
-												//if(edit_datetime[_DAY] > 1)
-													edit_datetime[_DAY]--;
-											}
-										break;
-										case 4: case 6: case 9: case 11:
-											if(edit_datetime[_DAY]==1) 
-											{
-												edit_datetime[_DAY]=30;
-											} 
-											else 
-											{
-												//if(edit_datetime[_DAY] > 1)
-													edit_datetime[_DAY]--;
-											}
-										break;
-										case 2:
-											if(edit_datetime[_DAY]==1) {
-												if(edit_datetime[_YEAR]%4==0) {
-													edit_datetime[_DAY]=29;
-												} else {
-													edit_datetime[_DAY]=28;
-												}
-											} else {
-												edit_datetime[_DAY]--;
-											}
-										break;
-									}
-								break;
-								case 1:
-									if(edit_datetime[_MONTH]==1) {edit_datetime[_MONTH]=12;} else {edit_datetime[_MONTH]--;}
-								break;
-								case 0:
-									if(edit_datetime[_YEAR]==0) {edit_datetime[_YEAR]=99;} else {edit_datetime[_YEAR]--;}
-								break;
-								case 6:
-									//week day
-									if(edit_datetime[_WKD]==0) {edit_datetime[_WKD]=6;} else {edit_datetime[_WKD]--;}
-								break;
-								case 3:
-									//hour
-									if(edit_datetime[_HOUR]==0) {edit_datetime[_HOUR]=23;} else {edit_datetime[_HOUR]--;}
-								break;
-								case 4:
-									//minute
-									if(edit_datetime[_MIN]==0) {edit_datetime[_MIN]=59;} else {edit_datetime[_MIN]--;}
-								break;
-								case 5:
-									//second
-									if(edit_datetime[_SEC]==0) {edit_datetime[_SEC]=59;} else {edit_datetime[_SEC]--;}
-								break;
-							
-							}
-						}
-
-						re_show = 1;	
-					} else if(keys & KEY_RIGHT) {
+					if (keys & KEY_B) {
+                        Set_OK = 0;
+                        addon_sel = ModeB_pos = 2;
+                        auto_save_pos = 1;
+                        re_show = 1;
+                        goto reload_settings;
+                    }
+                    if(keysrepeat & (KEY_UP | KEY_DOWN)) {
+                        if (select == 0 && edit_pos < 7) {
+                            /* The displayed field order differs from the RTC byte order. */
+                            static const u8 field[] = {_YEAR, _MONTH, _DAY, _HOUR, _MIN, _SEC, _WKD};
+                            static const u8 max[] = {99, 12, 31, 23, 59, 59, 6};
+                            u8 low = edit_pos == 1 || edit_pos == 2;
+                            u8 high = edit_pos == 2 ?
+                                rtc_days_in_month(edit_datetime[_YEAR], edit_datetime[_MONTH]) :
+                                max[edit_pos];
+                            u8 *value = &edit_datetime[field[edit_pos]];
+                            if (keysrepeat & KEY_UP)
+                                *value = *value == high ? low : *value + 1;
+                            else
+                                *value = *value == low ? high : *value - 1;
+                            re_show = 1;
+                        }
+                    } else if(keys & KEY_RIGHT) {
 						if(select ==0){
 							if(edit_pos==7) {
 								edit_pos=0;
@@ -551,7 +407,7 @@ u32 Setting_window(void)
 								case 1:v_cheat = !v_cheat;break;	
 								case 2:
 									{
-										save_setw_info();
+										if (!save_setw_info()) return 0;
 										CheckSwitch(); //read again  
 										Set_OK = 0;	
 										break;							
@@ -560,9 +416,9 @@ u32 Setting_window(void)
 						}
 						else if(select == 2) 
 						{
-							save_setw_info();
+							if (!save_setw_info()) return 0;
 							CheckLanguage(); //read again    	
-							ClearWithBG((u16*)gImage_SET,0, 20, 240, 160-20, 1);
+							RestoreClockBackdrop(gImage_SET, 20, x_offset, y_offset, AIR_SETTINGS_CLOCK_WIDTH);
 							Set_OK = 0;													
 						}
 						else if(select == 3) 
@@ -572,7 +428,7 @@ u32 Setting_window(void)
 								case 0:auto_save_sel = !auto_save_sel;break;
 								case 1:
 									{
-										save_setw_info();
+										if (!save_setw_info()) return 0;
 										Set_OK = 0;	
 										gl_auto_save_sel = Read_SET_info(address_auto_save_sel);
 										if( (gl_auto_save_sel != 0x0) && (gl_auto_save_sel != 0x1))
@@ -592,7 +448,8 @@ u32 Setting_window(void)
 								//case 2:ModeB_INIT = 2;break;	
 								case 2:
 									{
-										save_setw_info();
+										if (!save_setw_info()) return 0;
+										gl_ModeB_init = ModeB_INIT;
 										Set_OK = 0;	
 										break;
 									}
@@ -606,9 +463,12 @@ u32 Setting_window(void)
 	}//end while(1)
 }
 //---------------------------------------------------------------------------------
-void save_setw_info(void)
+int save_setw_info(void)
 {
 	u32 address;
+	/* Preserve all 512 persisted bytes, including reserved fields. */
+	for (address = 0; address < 0x200 / sizeof(u16); address++)
+		SET_info_buffer[address] = Read_SET_info(address);
 		
 	if(language_sel == 0x0){//english						
 		SET_info_buffer[address_language] = 0xE1E1;
@@ -626,10 +486,12 @@ void save_setw_info(void)
 	SET_info_buffer[address_ModeB_INIT] = ModeB_INIT;	
 	
 
-	for(address=60;address < address_max;address++)
-	{
-		SET_info_buffer[address] = Read_SET_info(address);
-	}		
-	//save to nor 
-	Save_SET_info(SET_info_buffer,0x200);
+	for (address = 0; address < 0x200 / sizeof(u16); address++)
+		if (SET_info_buffer[address] != Read_SET_info(address)) break;
+	if (address == 0x200 / sizeof(u16)) return 1;
+	if (Save_SET_info(SET_info_buffer, sizeof SET_info_buffer)) return 1;
+
+	/* Preserve live values and leave the editor after a failed write. */
+	Show_error_num(0x16);
+	return 0;
 }

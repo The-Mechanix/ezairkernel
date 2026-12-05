@@ -1,3 +1,5 @@
+/* Unofficial AIR A02 review (2026-11-22): modified reliability, bounds, or IO handling; see AUDIT_A02.md. */
+/* AIR A02 (2026-11-22): validate calendar/settings data and preserve persisted fields. */
 #include <gba_video.h>
 #include <gba_interrupt.h>
 #include <gba_systemcalls.h>
@@ -9,6 +11,28 @@
 #include <string.h>
 
 #include "RTC.h"
+/* Calendar checks use the RTC's supported years 2000 through 2099. */
+u8 rtc_days_in_month(u8 year, u8 month)
+{
+    static const u8 days[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    if (month < 1 || month > 12) return 31;
+    return days[month - 1] + (month == 2 && year % 4 == 0);
+}
+
+void rtc_normalize_datetime(u8 *data)
+{
+    u8 last_day;
+    if (data[0] > 99) data[0] = 0;
+    if (data[1] < 1 || data[1] > 12) data[1] = 1;
+    last_day = rtc_days_in_month(data[0], data[1]);
+    if (data[2] < 1) data[2] = 1;
+    if (data[2] > last_day) data[2] = last_day;
+    if (data[3] > 6) data[3] = 0;
+    if (data[4] > 23) data[4] = 0;
+    if (data[5] > 59) data[5] = 0;
+    if (data[6] > 59) data[6] = 0;
+}
+
 // --------------------------------------------------------------------
 void rtc_enable(void)
 {
@@ -103,8 +127,10 @@ void rtc_set(u8 *data)
 	int i; 
 	u8 newdata[7];
 	
+	memcpy(newdata, data, sizeof newdata);
+	rtc_normalize_datetime(newdata);
 	for(i=0;i<7;i++) {
-		newdata[i] = _BCD(data[i]);
+		newdata[i] = _BCD(newdata[i]);
 	}
 	
 	*RTC_ENABLE = 1;

@@ -1,3 +1,4 @@
+# Modified in AIR A01 (2026-11-22): portable packaging and memory guards.
 #---------------------------------------------------------------------------------
 .SUFFIXES:
 #---------------------------------------------------------------------------------
@@ -20,7 +21,7 @@ include $(DEVKITARM)/gba_rules
 # the makefile is found
 #
 #---------------------------------------------------------------------------------
-TARGET		:= $(notdir $(CURDIR))
+TARGET		:= ezairkernel
 BUILD		:= build
 SOURCES		:= source source/ff16
 INCLUDES	:= include source/ff16
@@ -46,7 +47,7 @@ LDFLAGS	=	-g $(ARCH) -Wl,-Map,$(notdir $*.map)
 #---------------------------------------------------------------------------------
 # any extra libraries we wish to link with the project
 #---------------------------------------------------------------------------------
-LIBS	:= -lmm -lgba
+LIBS	:= -lgba
 
 
 #---------------------------------------------------------------------------------
@@ -110,17 +111,34 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES),-iquote $(CURDIR)/$(dir)) \
 
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
-.PHONY: $(BUILD) clean
+.PHONY: all check-layout package $(BUILD) clean
+
+# Keep the output name independent of the checkout directory.
+all: check-layout
+
+PYTHON ?= python3
+
+check-layout: $(BUILD) tools/check_layout.py tools/check_banked_calls.py
+	$(PYTHON) tools/check_layout.py $(TARGET).elf
+	$(PYTHON) tools/check_banked_calls.py $(TARGET).elf
+
+# image.bin contains assets and embedded firmware at fixed ROM addresses.
+package: check-layout image.bin tools/pack_kernel.py
+	$(PYTHON) tools/pack_kernel.py --kernel $(TARGET).gba --assets image.bin --output $(TARGET).bin
+
+# Regenerate the compact ROM lookup whenever its authoritative table changes.
+source/save_mode_index.h: source/saveMODE.h tools/generate_save_mode_index.py
+	$(PYTHON) tools/generate_save_mode_index.py --source source/saveMODE.h --output $@
 
 #---------------------------------------------------------------------------------
-$(BUILD):
+$(BUILD): source/save_mode_index.h
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE)  BUILDDIR=`cd $(BUILD) && pwd`  --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).elf $(TARGET).gba
+	@rm -fr $(BUILD) $(TARGET).elf $(TARGET).gba $(TARGET).bin
 
 
 #---------------------------------------------------------------------------------

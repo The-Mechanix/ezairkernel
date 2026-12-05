@@ -164,7 +164,7 @@ const char zh_file_exist[]="文件存在,覆盖吗?";
 const char zh_file_noexist[]="找不到存档文件";
 
 const char zh_NOR_FAT_use[]="NOR空间使用";
-const char zh_NOR_FAT_use2[]="按[START]查看空间使用";
+const char zh_NOR_FAT_use2[]="按 START 打开工具";
 
 const char zh_free[]="空闲:";
 
@@ -185,9 +185,9 @@ const char *zh_nor_op[5]={
 
 
 //英文
-const char en_init_error[]="Micro SD card initial error";
+const char en_init_error[]="Cannot read microSD card";
 const char en_power_off[]="Power off";
-const char en_init_ok[]="Micro SD card initial OK";
+const char en_init_ok[]="microSD ready";
 const char en_Loading[]="Loading...";
 const char en_file_overflow[]="File overflow,load to NOR";
 
@@ -241,8 +241,8 @@ const char en_error_5[]="Make save error";
 
 
 
-const char en_save_sav[]="Save sav?";
-const char en_save_ing[]="Sav...";
+const char en_save_sav[]="Back up pending save?";
+const char en_save_ing[]="Backing up to SD...";
 const char en_save[]="     SAVE";
 const char en_auto_save[]="AUTO SAVE";
 
@@ -254,28 +254,28 @@ const char en_modeB_LINK[]="LINK";
 
 
 const char en_NOR_full[]="NOR space not enough  ";
-const char en_save_loaded[]="Sav have been loaded";
-const char en_save_saved[]="Sav have been saved";
-const char en_file_exist[]="File exist，cover it?";
-const char en_file_noexist[]="Cnt not find sav file";
+const char en_save_loaded[]="Loaded SD save into cart RAM.";
+const char en_save_saved[]="Backed up cart RAM to SD.";
+const char en_file_exist[]="Replace SD save with cart RAM?";
+const char en_file_noexist[]="No SD save found.";
 
 const char en_NOR_FAT_use[]="NOR space use";
-const char en_NOR_FAT_use2[]="PRESS[START] to check space use";
+const char en_NOR_FAT_use2[]="START opens library tools";
 
 const char en_free[]="FREE:";
 
 const char *en_rom_menu[] = {
 	"WRITE TO NOR CLEAN",
 	"WRITE TO NOR ADDON",
-	"SAVE TYPE",
+	"SAVE",
 	"CHEAT",
 };
 const char *en_nor_op[5]={
 	"DIRECT BOOT",
 	"DELETE",
 	"FORMAT ALL",
-	"LOAD SAV FILE",
-	"SAVE SAV FILE",
+	"LOAD SD TO RAM",
+	"SAVE RAM TO SD",
 };	
 
 //---------------------------------------------------------------------------------
