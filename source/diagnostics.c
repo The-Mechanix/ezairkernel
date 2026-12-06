@@ -60,7 +60,7 @@ void AirDiagnostics(void)
     for (;;) {
         Clear(0, 0, 240, 160, AIR_UI_BG, 1);
         DrawHZText12("AIR DIAGNOSTICS", 0, 5, 3, AIR_UI_ACCENT, 1);
-        snprintf(line, sizeof line, "Kernel A08.4 / 1.06    FPGA FW %u", fpga & 255);
+        snprintf(line, sizeof line, "Kernel A08.6 / 1.06    FPGA FW %u", fpga & 255);
         DrawHZText12(line, 38, 5, 22, AIR_UI_TEXT, 1);
         snprintf(line, sizeof line, "FPGA register 0x%04X", (unsigned)fpga);
         DrawHZText12(line, 38, 5, 36, AIR_UI_MUTED, 1);

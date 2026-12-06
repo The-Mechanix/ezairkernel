@@ -2341,6 +2341,7 @@ u8 SD_list_MENU(u32 show_offset, u32 file_select)
 	u8 old_Save_num=0;
     AirProfile profile = {0, AIR_PROFILE_LEGACY, 0, 0};
     const u16 default_reset = gl_reset_on, default_cheats = gl_cheat_on;
+    int configuring_addon = 0;
     u16 reset = 0, cheats = 0;		
 	u32 havecht;	
 	u32 MENU_line=0;
@@ -2382,7 +2383,8 @@ read_preferences:
         Save_num = old_Save_num;
         reset = AirProfileFlag(profile.reset, default_reset);
         cheats = AirProfileFlag(profile.cheats, default_cheats);
-        MENU_line = profile.addon && (reset || cheats);
+        MENU_line = configuring_addon || (profile.addon && (reset || cheats));
+        configuring_addon = 0;
         MENU_max = 2 + (cheats && havecht);
         re_menu = 1;
 	}
@@ -2407,13 +2409,15 @@ re_show_menu:
             return 0;
         }
 
-		if (keysdown & KEY_SELECT) {
+		if ((keysdown & KEY_SELECT) || ((keysdown & KEY_A) && MENU_line == 1 && !(reset || cheats))) {
+            configuring_addon = !(keysdown & KEY_SELECT);
             int changed = AirEditProfile(currentpath, pfilename);
             RestoreSDBackdrop(show_offset, file_select);
             if (changed && !is_EMU) {
                 gl_cheat_count = 0;
                 goto read_preferences;
             }
+            configuring_addon = 0;
             re_menu = 1;
             goto re_show_menu;
         }
@@ -2458,13 +2462,7 @@ re_show_menu:
 		}	
 		else if(keysdown & KEY_A)
 		{
-			if(MENU_line==1){//check switch
-				if(!(reset || cheats))	{
-				 //do nothing
-				}
-				else break;
-			}
-			else if(MENU_line==3){
+			if(MENU_line==3){
 				//open cht file
 				Open_cht_file(pfilename,havecht);
                 RestoreSDBackdrop(show_offset, file_select);	
