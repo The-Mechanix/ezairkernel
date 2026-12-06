@@ -100,6 +100,17 @@ Fixes are as follows.
 
 -Added a clock menu for GB and GBC games that have a built-in clock. It tells you when a change will only last until you quit, and keeps your edits if saving fails so you can try again.
 
+-Fixed a bug where using L + Left to switch back to Normal could send a GB or GBC game into fast-forward when it briefly turned its screen off.
+
+-Fixed the FPS counter showing an old or half-counted reading after changing screen size, switching speed or coming back from the emulator menu.
+
+-Cut down on repeat work when drawing sprites and figuring out which colours and flipped tiles to use in Fit, Wide and Full.
+
+-Sped up vertical and diagonal scrolling in GBC games. When the camera moves, Satoru can reuse a background row it already drew, even after that row moves to a different spot on the screen.
+
+-Fixed pressing A on Write to NOR Addon doing nothing when Reset and Cheats were both off. It now opens Game setup so you can turn one on, then takes you back to Addon when you save.
+
+-Improved full-screen scrolling in Super Mario Bros. Deluxe. Satoru now draws matching rows of solid colour once and reuses them across neighbouring tiles, which cuts down on the work it does drawing the sky in World 1-1. Other GB and GBC games with similar backgrounds can use the same shortcut.
 
 #EZ-FLASH  Air Kernel
 
